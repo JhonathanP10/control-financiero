@@ -11,8 +11,7 @@ let filtroBusquedaMovimientos = '';
 let cacheDatos = { 
   gastos: [], ingresos: [], configuracion: [], metas: [], tarjetas: [],
   bcp: {tabla:'bcp_credito', data:[]}, 
-  bbva_credito: {tabla:'bbva_credito', data:[]}, 
-  bbva_tarjeta: {tabla:'bbva_tarjeta', data:[]} 
+  bbva_credito: {tabla:'bbva_credito', data:[]}
 };
 
 // Formateadores rápidos
@@ -78,14 +77,27 @@ function calcularEstadoTarjetas() {
       const consumoInicial = Number(t.consumo_inicial) || 0;
       let comprasTc = 0;
       let pagosTc = 0;
+      const movimientosTarjeta = [];
 
       cacheDatos.gastos.forEach(g => {
         if (String(g.tarjeta_id) === String(t.id)) {
           const metodo = String(g.metodo_pago || '').toLowerCase();
           const m = Number(g.monto) || 0;
-          if (metodo === 'tarjeta de crédito') comprasTc += m;
-          else if (metodo === 'pago tarjeta') pagosTc += m;
+          if (metodo === 'tarjeta de crédito') {
+            comprasTc += m;
+            movimientosTarjeta.push({ ...g, tipo_tc: 'compra' });
+          } else if (metodo === 'pago tarjeta') {
+            pagosTc += m;
+            movimientosTarjeta.push({ ...g, tipo_tc: 'pago' });
+          }
         }
+      });
+
+      movimientosTarjeta.sort((a, b) => {
+        const fA = a.fecha || '';
+        const fB = b.fecha || '';
+        if (fA === fB) return b.id - a.id;
+        return fB > fA ? 1 : -1;
       });
 
       const consumido = Math.max(0, consumoInicial + comprasTc - pagosTc);
@@ -95,9 +107,13 @@ function calcularEstadoTarjetas() {
       return {
         ...t,
         linea,
+        consumoInicial,
+        comprasTc,
+        pagosTc,
         consumido,
         disponible,
-        porcUso
+        porcUso,
+        movimientosTarjeta
       };
     });
 }
@@ -338,7 +354,7 @@ window.mostrarVista = function(vista) {
     const activo = b.dataset.vista === vista || (vista === 'creditos' && b.dataset.vista === 'deudas');
     b.classList.toggle('activo', activo);
   });
-  const titulos = { dash: 'Panel General', registro: 'Nuevo Registro', creditos: 'Créditos Pendientes', config: 'Ajustes', metas: 'Metas de Ahorro' };
+  const titulos = { dash: 'Panel General', registro: 'Nuevo Registro', creditos: 'Créditos y Tarjetas', config: 'Ajustes', metas: 'Metas de Ahorro' };
   const titMovil = document.getElementById('tituloVistaMovil');
   if(titMovil) titMovil.innerText = titulos[vista];
   
@@ -644,7 +660,6 @@ window.cargarDashboard = async function(silencioso = false) {
 
     cacheDatos.bcp = await fetchSafe('bcp_credito', 'bcp', 'bcpcredito');
     cacheDatos.bbva_credito = await fetchSafe('bbva_credito', 'bbvacredito', 'bbva');
-    cacheDatos.bbva_tarjeta = await fetchSafe('bbva_tarjeta', 'bbvatarjeta', 'tarjeta_bbva');
 
     procesarYRenderizarDashboard();
   } catch (err) {
@@ -712,7 +727,7 @@ function renderTarjetasCreditoDashboard() {
         <h3 class="text-[10px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
           <i class="fa-solid fa-credit-card text-indigo-500"></i> Tarjetas de Crédito (Cupo Disponible)
         </h3>
-        <button onclick="window.mostrarVista('config')" class="text-[10px] font-bold text-indigo-600 hover:underline">Configurar</button>
+        <button onclick="window.mostrarVista('creditos')" class="text-[10px] font-bold text-indigo-600 hover:underline">Ver detalle en Créditos</button>
       </div>
       <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
   `;
@@ -1221,11 +1236,18 @@ function procesarYRenderizarDashboard() {
     renderConfiguracion();
     renderFondos();
     if(window.renderMetasAhorro) window.renderMetasAhorro();
+
+    // Si el usuario tiene abierta la pestaña de Créditos, actualizarla al instante
+    const viewDeudas = document.getElementById('viewDeudas');
+    if (viewDeudas && !viewDeudas.classList.contains('hidden')) {
+      window.cargarModuloCreditosDetallado();
+    }
   } catch (err) {
     console.error("Error en renderizado:", err);
   }
 }
 
+/* RESUMEN EN PANEL PRINCIPAL: SOLO PRÉSTAMOS EN CUOTAS (BCP CRÉDITO Y BBVA CRÉDITO) */
 function renderFondos() {
   const dashView = document.getElementById('viewDash');
   if(!dashView) return;
@@ -1247,11 +1269,10 @@ function renderFondos() {
   const hoyDate = new Date();
   const configCreditos = [
       { titulo: 'BCP Crédito', clave: 'bcp', nombreCat: 'bcp crédito' },
-      { titulo: 'BBVA Crédito', clave: 'bbva_credito', nombreCat: 'bbva crédito' },
-      { titulo: 'BBVA Tarjeta', clave: 'bbva_tarjeta', nombreCat: 'bbva tarjeta' }
+      { titulo: 'BBVA Crédito', clave: 'bbva_credito', nombreCat: 'bbva crédito' }
   ];
 
-  let html = '<h3 class="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2.5 px-1 mt-4">Resumen de Créditos y Alertas</h3><div class="grid grid-cols-1 sm:grid-cols-3 gap-3">';
+  let html = '<h3 class="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2.5 px-1 mt-4">Resumen de Préstamos y Alertas</h3><div class="grid grid-cols-1 sm:grid-cols-2 gap-3">';
 
   configCreditos.forEach(cred => {
       const datosObj = cacheDatos[cred.clave] || {tabla:'', data:[]};
@@ -1341,17 +1362,18 @@ function renderFondos() {
   contenedor.innerHTML = html;
 }
 
+/* PESTAÑA CRÉDITOS: SUMA CONSOLIDADA + TARJETAS DE CRÉDITO + PRÉSTAMOS EN CUOTAS */
 window.cargarModuloCreditosDetallado = async function() {
   const contenedor = document.getElementById('viewDeudas');
   if(!contenedor) return;
 
   const configCreditos = [
       { titulo: 'BCP Crédito', clave: 'bcp', nombreCat: 'bcp crédito' },
-      { titulo: 'BBVA Crédito', clave: 'bbva_credito', nombreCat: 'bbva crédito' },
-      { titulo: 'BBVA Tarjeta', clave: 'bbva_tarjeta', nombreCat: 'bbva tarjeta' }
+      { titulo: 'BBVA Crédito', clave: 'bbva_credito', nombreCat: 'bbva crédito' }
   ];
 
-  let globalCapPen = 0, globalIntPen = 0, globalSegPen = 0, globalTotalPen = 0;
+  // 1. Sumar deuda pendiente de préstamos en cuotas
+  let globalCapPen = 0, globalIntPen = 0, globalSegPen = 0, globalPrestamosPen = 0;
 
   configCreditos.forEach(cred => {
       let cuotas = [...((cacheDatos[cred.clave] || {}).data || [])];
@@ -1362,27 +1384,202 @@ window.cargarModuloCreditosDetallado = async function() {
               globalCapPen += Number(c.capital || c.amortizacion || 0);
               globalIntPen += Number(c.interes || 0);
               globalSegPen += Number(c.seguro_desgravamen || c.seguro || 0);
-              globalTotalPen += Number(c.monto || c.cuota || 0);
+              globalPrestamosPen += Number(c.monto || c.cuota || 0);
           }
       });
   });
 
-  let html = `<div class="space-y-4">`;
+  // 2. Sumar saldos de todas las tarjetas de crédito activas
+  const tarjetas = calcularEstadoTarjetas();
+  let totalLineaTc = 0;
+  let totalConsumidoTc = 0;
+  let totalDisponibleTc = 0;
 
-  if (globalTotalPen > 0) {
-      html += `
-      <div class="bg-slate-900 rounded-3xl p-5 text-white shadow-xl shadow-slate-900/20 relative overflow-hidden animate-fade-in">
-          <div class="relative z-10">
-              <p class="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">Deuda Total Pendiente</p>
-              <h2 class="text-3xl font-black text-white mb-4">${S(globalTotalPen)}</h2>
-              <div class="grid grid-cols-3 gap-2 text-[10px] bg-slate-800/80 p-3 rounded-2xl border border-slate-700/50">
+  tarjetas.forEach(t => {
+    totalLineaTc += t.linea;
+    totalConsumidoTc += t.consumido;
+    totalDisponibleTc += t.disponible;
+  });
+
+  // 3. Suma total consolidada (Préstamos + Tarjetas de Crédito)
+  const deudaTotalConsolidada = globalPrestamosPen + totalConsumidoTc;
+
+  let html = `<div class="space-y-5">`;
+
+  // TARJETA PRINCIPAL DE RESUMEN CONSOLIDADO
+  html += `
+  <div class="bg-slate-900 rounded-3xl p-5 text-white shadow-xl shadow-slate-900/20 relative overflow-hidden animate-fade-in">
+      <div class="absolute -right-12 -top-12 w-40 h-40 bg-indigo-500/15 rounded-full blur-2xl pointer-events-none"></div>
+      <div class="relative z-10">
+          <div class="flex flex-wrap justify-between items-start gap-2 mb-3">
+            <div>
+              <p class="text-[10px] font-bold text-sky-400 uppercase tracking-wider mb-1">Deuda Total Consolidada</p>
+              <h2 class="text-3xl font-black text-white">${S(deudaTotalConsolidada)}</h2>
+            </div>
+            <div class="flex gap-2 text-[10px]">
+              <div class="bg-slate-800/90 border border-slate-700/70 px-3 py-2 rounded-2xl">
+                <span class="block text-slate-400">Préstamos</span>
+                <span class="font-extrabold text-white text-xs">${S(globalPrestamosPen)}</span>
+              </div>
+              <div class="bg-indigo-950/90 border border-indigo-500/30 px-3 py-2 rounded-2xl">
+                <span class="block text-indigo-300">Tarjetas</span>
+                <span class="font-extrabold text-indigo-100 text-xs">${S(totalConsumidoTc)}</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-[10px]">
+              <div class="bg-slate-800/70 p-3 rounded-2xl border border-slate-700/50">
+                <p class="text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-2">Desglose Préstamos Pendientes</p>
+                <div class="grid grid-cols-3 gap-2">
                   <div><span class="block text-slate-400 mb-0.5">Capital</span><span class="font-bold text-slate-100">${S(globalCapPen)}</span></div>
                   <div><span class="block text-slate-400 mb-0.5">Interés</span><span class="font-bold text-slate-100">${S(globalIntPen)}</span></div>
                   <div><span class="block text-slate-400 mb-0.5">Seguros</span><span class="font-bold text-slate-100">${S(globalSegPen)}</span></div>
+                </div>
+              </div>
+
+              <div class="bg-indigo-950/50 p-3 rounded-2xl border border-indigo-500/20">
+                <p class="text-[9px] font-bold uppercase tracking-wider text-indigo-300 mb-2">Consolidado Tarjetas de Crédito (${tarjetas.length})</p>
+                <div class="grid grid-cols-3 gap-2">
+                  <div><span class="block text-indigo-300/80 mb-0.5">Consumido</span><span class="font-bold text-rose-300">${S(totalConsumidoTc)}</span></div>
+                  <div><span class="block text-indigo-300/80 mb-0.5">Disponible</span><span class="font-bold text-emerald-300">${S(totalDisponibleTc)}</span></div>
+                  <div><span class="block text-indigo-300/80 mb-0.5">Línea Total</span><span class="font-bold text-white">${S(totalLineaTc)}</span></div>
+                </div>
               </div>
           </div>
-      </div>`;
+      </div>
+  </div>`;
+
+  // SECCIÓN DE TARJETAS DE CRÉDITO REGISTRADAS
+  html += `
+  <div class="space-y-3">
+    <div class="flex justify-between items-center px-1">
+      <h3 class="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
+        <i class="fa-solid fa-credit-card text-indigo-500"></i> Tarjetas de Crédito Activas
+      </h3>
+      <button onclick="window.mostrarVista('config')" class="text-[11px] font-bold text-indigo-600 hover:text-indigo-700 bg-indigo-50 hover:bg-indigo-100 px-3 py-1.5 rounded-xl transition-colors flex items-center gap-1">
+        <i class="fa-solid fa-plus"></i> Agregar / Editar Tarjetas
+      </button>
+    </div>
+  `;
+
+  if (tarjetas.length === 0) {
+    html += `
+    <div class="bg-white rounded-3xl border border-dashed border-slate-300 p-6 text-center">
+      <div class="w-10 h-10 bg-indigo-50 text-indigo-500 rounded-2xl flex items-center justify-center mx-auto mb-2">
+        <i class="fa-solid fa-credit-card"></i>
+      </div>
+      <p class="text-xs font-bold text-slate-700">No tienes tarjetas de crédito agregadas</p>
+      <p class="text-[11px] text-slate-400 mt-1 mb-3">Agrega tus tarjetas en Ajustes para ver aquí su consumo, cupo disponible y sumarlas a tu deuda total.</p>
+      <button onclick="window.mostrarVista('config')" class="bg-indigo-600 text-white text-xs font-bold px-4 py-2 rounded-xl shadow-sm">Configurar Tarjetas</button>
+    </div>`;
+  } else {
+    tarjetas.forEach(t => {
+      const barraColor = t.porcUso >= 85 ? 'bg-rose-500' : (t.porcUso >= 60 ? 'bg-amber-500' : 'bg-indigo-600');
+      const dispClass = t.disponible < 0 ? 'text-rose-600' : 'text-emerald-600';
+
+      let movsTcHtml = '';
+      if (t.consumoInicial > 0) {
+        movsTcHtml += `
+          <div class="bg-amber-50/70 p-2.5 rounded-xl border border-amber-200/70 text-[11px] flex justify-between items-center">
+            <div>
+              <span class="font-bold text-amber-900">Saldo / Consumo Inicial Configurado</span>
+              <span class="block text-[9px] text-amber-700">Base registrada al crear la tarjeta</span>
+            </div>
+            <span class="font-bold text-amber-900">${S(t.consumoInicial)}</span>
+          </div>
+        `;
+      }
+
+      t.movimientosTarjeta.forEach(m => {
+        const esPago = m.tipo_tc === 'pago';
+        movsTcHtml += `
+          <div class="bg-white p-2.5 rounded-xl border border-slate-200/60 text-[11px] flex justify-between items-center gap-2">
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-1.5">
+                <span class="text-[9px] font-bold px-1.5 py-0.5 rounded ${esPago ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-indigo-50 text-indigo-700 border border-indigo-200'}">
+                  ${esPago ? 'Abono / Pago' : 'Consumo'}
+                </span>
+                <span class="font-bold text-slate-800 truncate">${esc(m.categoria)}</span>
+              </div>
+              <p class="text-[9px] text-slate-400 truncate mt-0.5">${esc(m.fecha)} · ${esc(m.responsable || 'Jhonathan')} ${m.descripcion ? '· ' + esc(m.descripcion) : ''}</p>
+            </div>
+            <div class="flex items-center gap-2 flex-shrink-0">
+              <span class="font-bold ${esPago ? 'text-emerald-600' : 'text-slate-800'}">${esPago ? '−' : '+'}${S(m.monto)}</span>
+              <button onclick="window.editarMov(${m.id}, 'Gasto')" class="bg-slate-100 hover:bg-sky-50 hover:text-sky-600 text-slate-600 px-2 py-1 rounded-lg text-[9px] font-bold border border-slate-200">
+                <i class="fa-solid fa-pen"></i>
+              </button>
+            </div>
+          </div>
+        `;
+      });
+
+      const totalMovsCount = t.movimientosTarjeta.length + (t.consumoInicial > 0 ? 1 : 0);
+
+      html += `
+        <div class="bg-white rounded-3xl border border-indigo-200/80 p-4 shadow-sm space-y-3">
+          <div class="flex justify-between items-start">
+            <div>
+              <h3 class="text-sm font-extrabold text-slate-800 flex items-center gap-2">
+                <span class="w-7 h-7 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center text-xs"><i class="fa-solid fa-credit-card"></i></span>
+                ${esc(t.nombre)}
+              </h3>
+              <p class="text-[10px] text-slate-400 mt-0.5 ml-9">Corte: día ${t.dia_corte || '—'} · Pago: día ${t.dia_pago || '—'}</p>
+            </div>
+            <span class="text-[10px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-100 px-2.5 py-1 rounded-full">${t.porcUso}% utilizado</span>
+          </div>
+
+          <div class="w-full bg-slate-100 rounded-full h-2 overflow-hidden">
+            <div class="${barraColor} h-2 rounded-full transition-all" style="width:${t.porcUso}%"></div>
+          </div>
+
+          <div class="grid grid-cols-3 gap-2 text-[11px]">
+            <div class="bg-rose-50/60 p-2.5 rounded-2xl border border-rose-100">
+              <span class="block text-[9px] font-bold uppercase text-rose-700 mb-0.5">Deuda / Consumido</span>
+              <span class="font-black text-rose-700 text-xs sm:text-sm">${S(t.consumido)}</span>
+            </div>
+            <div class="bg-emerald-50/60 p-2.5 rounded-2xl border border-emerald-100">
+              <span class="block text-[9px] font-bold uppercase text-emerald-700 mb-0.5">Cupo Disponible</span>
+              <span class="font-black ${dispClass} text-xs sm:text-sm">${S(t.disponible)}</span>
+            </div>
+            <div class="bg-slate-50 p-2.5 rounded-2xl border border-slate-200/70">
+              <span class="block text-[9px] font-bold uppercase text-slate-500 mb-0.5">Línea Total</span>
+              <span class="font-black text-slate-800 text-xs sm:text-sm">${S(t.linea)}</span>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2">
+            <button onclick="window.registrarGastoConTarjeta(${t.id})" class="bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white font-bold py-2.5 px-3 rounded-xl text-xs transition-all flex items-center justify-center gap-1.5 shadow-sm">
+              <i class="fa-solid fa-plus"></i> Registrar Gasto TC
+            </button>
+            <button onclick="window.abrirModalPagoTarjeta(${t.id})" class="bg-emerald-50 hover:bg-emerald-100 active:scale-95 text-emerald-700 font-bold py-2.5 px-3 rounded-xl text-xs transition-all flex items-center justify-center gap-1.5 border border-emerald-200">
+              <i class="fa-solid fa-money-bill-transfer"></i> Pagar Tarjeta
+            </button>
+          </div>
+
+          <details class="group rounded-2xl bg-slate-50 p-2.5 border border-slate-200/60">
+            <summary class="flex justify-between items-center text-xs font-bold text-slate-700 cursor-pointer select-none">
+              <span>Movimientos de esta tarjeta (${totalMovsCount})</span>
+              <i class="fa-solid fa-chevron-down text-[10px] group-open:rotate-180 transition-transform"></i>
+            </summary>
+            <div class="mt-2.5 space-y-1.5 max-h-64 overflow-y-auto scroll-fino pr-1">
+              ${movsTcHtml || '<p class="text-[10px] text-slate-400 text-center py-2">Aún no hay consumos ni pagos registrados en esta tarjeta.</p>'}
+            </div>
+          </details>
+        </div>
+      `;
+    });
   }
+
+  html += `</div>`;
+
+  // SECCIÓN DE PRÉSTAMOS EN CUOTAS (BCP CRÉDITO Y BBVA CRÉDITO)
+  html += `
+  <div class="space-y-3">
+    <h3 class="text-xs font-bold text-slate-500 uppercase tracking-wider px-1 flex items-center gap-1.5">
+      <i class="fa-solid fa-building-columns text-sky-500"></i> Préstamos en Cuotas
+    </h3>
+  `;
 
   configCreditos.forEach(cred => {
       let cuotas = [...((cacheDatos[cred.clave] || {}).data || [])];
@@ -1471,7 +1668,7 @@ window.cargarModuloCreditosDetallado = async function() {
       html += `</div></details></div>`;
   });
 
-  html += `</div>`;
+  html += `</div></div>`;
   contenedor.innerHTML = html;
 }
 
@@ -1777,7 +1974,7 @@ function renderConfiguracion() {
         <h3 class="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-2">
           <i class="fa-solid fa-credit-card text-indigo-500"></i> Tarjetas de Crédito
         </h3>
-        <p class="text-[10px] text-slate-400 mt-0.5">Define la línea de crédito para controlar el saldo disponible al registrar gastos.</p>
+        <p class="text-[10px] text-slate-400 mt-0.5">Define la línea de crédito para controlar el saldo disponible y sumarlas automáticamente en la pestaña Créditos.</p>
       </div>
     </div>
 
