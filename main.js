@@ -709,76 +709,6 @@ function renderHeaderUsuario() {
     </button>`;
 }
 
-/* RENDERIZADO DE TARJETAS DE CRÉDITO EN DASHBOARD */
-function renderTarjetasCreditoDashboard() {
-  const contenedor = document.getElementById('panelTarjetasCredito');
-  if (!contenedor) return;
-
-  const tarjetas = calcularEstadoTarjetas();
-
-  if (tarjetas.length === 0) {
-    contenedor.innerHTML = '';
-    return;
-  }
-
-  let html = `
-    <div class="mb-4 animate-fade-in">
-      <div class="flex items-center justify-between mb-2 px-1">
-        <h3 class="text-[10px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
-          <i class="fa-solid fa-credit-card text-indigo-500"></i> Tarjetas de Crédito (Cupo Disponible)
-        </h3>
-        <button onclick="window.mostrarVista('creditos')" class="text-[10px] font-bold text-indigo-600 hover:underline">Ver detalle en Créditos</button>
-      </div>
-      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-  `;
-
-  tarjetas.forEach(t => {
-    const barraColor = t.porcUso >= 85 ? 'bg-rose-500' : (t.porcUso >= 60 ? 'bg-amber-400' : 'bg-indigo-400');
-    const dispColor = t.disponible < 0 ? 'text-rose-300' : 'text-white';
-
-    html += `
-      <div class="bg-gradient-to-br from-indigo-950 via-slate-900 to-slate-900 rounded-3xl p-4 text-white border border-indigo-500/30 shadow-lg relative overflow-hidden">
-        <div class="absolute -right-8 -top-8 w-24 h-24 bg-indigo-500/20 rounded-full blur-xl pointer-events-none"></div>
-        <div class="flex justify-between items-start mb-2 relative z-10">
-          <div>
-            <span class="text-xs font-extrabold tracking-tight text-indigo-200 flex items-center gap-1.5">
-              <i class="fa-solid fa-credit-card text-indigo-400"></i> ${esc(t.nombre)}
-            </span>
-            <p class="text-[9px] text-slate-400 mt-0.5">Corte: día ${t.dia_corte || '—'} · Pago: día ${t.dia_pago || '—'}</p>
-          </div>
-          <span class="text-[10px] font-bold bg-white/10 text-indigo-200 px-2 py-0.5 rounded-lg">${t.porcUso}% usado</span>
-        </div>
-
-        <div class="my-2.5 relative z-10">
-          <p class="text-[9px] uppercase tracking-wider font-bold text-indigo-300/80">Saldo Disponible</p>
-          <p class="text-2xl font-black tracking-tight ${dispColor}">${S(t.disponible)}</p>
-        </div>
-
-        <div class="w-full bg-slate-800 rounded-full h-1.5 mb-2.5 overflow-hidden relative z-10">
-          <div class="${barraColor} h-1.5 rounded-full transition-all" style="width: ${t.porcUso}%"></div>
-        </div>
-
-        <div class="flex justify-between items-center text-[10px] text-slate-300 mb-3 relative z-10">
-          <span>Consumido: <b class="text-rose-300">${S(t.consumido)}</b></span>
-          <span>Línea: <b class="text-slate-200">${S(t.linea)}</b></span>
-        </div>
-
-        <div class="grid grid-cols-2 gap-2 relative z-10">
-          <button onclick="window.registrarGastoConTarjeta(${t.id})" class="bg-indigo-500 hover:bg-indigo-400 active:scale-95 text-white font-bold py-2 px-3 rounded-xl text-[11px] transition-all flex items-center justify-center gap-1.5 shadow-sm">
-            <i class="fa-solid fa-plus"></i> Gasto TC
-          </button>
-          <button onclick="window.abrirModalPagoTarjeta(${t.id})" class="bg-white/10 hover:bg-white/20 active:scale-95 text-white font-bold py-2 px-3 rounded-xl text-[11px] transition-all flex items-center justify-center gap-1.5 border border-white/10">
-            <i class="fa-solid fa-money-bill-transfer text-emerald-400"></i> Pagar
-          </button>
-        </div>
-      </div>
-    `;
-  });
-
-  html += `</div></div>`;
-  contenedor.innerHTML = html;
-}
-
 function garantizarContenedoresDashboard() {
   const dashView = document.getElementById('viewDash');
   if (!dashView) return;
@@ -875,7 +805,6 @@ function procesarYRenderizarDashboard() {
     if(etiq) etiq.innerText = filtro.etiqueta;
 
     renderHeaderUsuario();
-    renderTarjetasCreditoDashboard();
     poblarSelectoresTarjetas();
     ocultarModulosSinUso();
     garantizarContenedoresDashboard();
