@@ -9,7 +9,7 @@ let usuarioActual = null;
 let periodo = { preset: 'mes', offset: 0, desde: null, hasta: null };
 let filtroBusquedaMovimientos = '';
 let cacheDatos = { 
-  gastos: [], ingresos: [], configuracion: [], metas: [],
+  gastos: [], ingresos: [], configuracion: [], metas: [], tarjetas: [],
   bcp: {tabla:'bcp_credito', data:[]}, 
   bbva_credito: {tabla:'bbva_credito', data:[]}, 
   bbva_tarjeta: {tabla:'bbva_tarjeta', data:[]} 
@@ -67,6 +67,39 @@ async function fetchSafe(...nombresPosibles) {
     }
   }
   return { tabla: '', data: [] };
+}
+
+/* CÁLCULO CENTRALIZADO DE TARJETAS DE CRÉDITO */
+function calcularEstadoTarjetas() {
+  return (cacheDatos.tarjetas || [])
+    .filter(t => t.activa !== false)
+    .map(t => {
+      const linea = Number(t.linea_total) || 0;
+      const consumoInicial = Number(t.consumo_inicial) || 0;
+      let comprasTc = 0;
+      let pagosTc = 0;
+
+      cacheDatos.gastos.forEach(g => {
+        if (String(g.tarjeta_id) === String(t.id)) {
+          const metodo = String(g.metodo_pago || '').toLowerCase();
+          const m = Number(g.monto) || 0;
+          if (metodo === 'tarjeta de crédito') comprasTc += m;
+          else if (metodo === 'pago tarjeta') pagosTc += m;
+        }
+      });
+
+      const consumido = Math.max(0, consumoInicial + comprasTc - pagosTc);
+      const disponible = linea - consumido;
+      const porcUso = linea > 0 ? Math.min(100, Math.round((consumido / linea) * 100)) : 0;
+
+      return {
+        ...t,
+        linea,
+        consumido,
+        disponible,
+        porcUso
+      };
+    });
 }
 
 /* SISTEMA DE AUTH PROFESIONAL Y SEGURO */
@@ -168,7 +201,7 @@ window.ejecutarLogin = async function(e) {
   btn.disabled = true;
 
   try {
-    const { data, error } = await supabase.auth.signInWithPassword({
+    const { error } = await supabase.auth.signInWithPassword({
       email: email,
       password: cla
     });
@@ -295,7 +328,7 @@ window.cambiarClaveWeb = async function(e) {
   }
 }
 
-function mostrarVista(vista) {
+window.mostrarVista = function(vista) {
   const mapa = { dash: 'viewDash', registro: 'viewRegistro', creditos: 'viewDeudas', config: 'viewConfig', metas: 'viewMetas' };
   Object.keys(mapa).forEach(v => {
     const el = document.getElementById(mapa[v]);
@@ -315,6 +348,13 @@ function mostrarVista(vista) {
     const fI = document.getElementById('fechaIngreso');
     if (fG && (!fG.value || fG.value === '')) fG.value = iso(hoy);
     if (fI && (!fI.value || fI.value === '')) fI.value = iso(hoy);
+    if (usuarioActual) {
+      const rG = document.getElementById('responsableGasto');
+      const rI = document.getElementById('responsableIngreso');
+      if (rG) rG.value = usuarioActual;
+      if (rI) rI.value = usuarioActual;
+    }
+    poblarSelectoresTarjetas();
   }
   
   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -324,7 +364,7 @@ function mostrarVista(vista) {
 document.querySelectorAll('.nav-item').forEach(b => {
   b.addEventListener('click', () => {
     const v = b.dataset.vista;
-    mostrarVista(v === 'deudas' ? 'creditos' : v);
+    window.mostrarVista(v === 'deudas' ? 'creditos' : v);
   });
 });
 
@@ -346,6 +386,89 @@ window.cambiarTab = function(tipo) {
     fg.classList.toggle('hidden', esIngreso);
     fi.classList.toggle('hidden', !esIngreso);
   }
+};
+
+/* CONTROLES DE MÉTODO DE PAGO EN FORMULARIO DE GASTO */
+window.seleccionarMetodoPago = function(metodo) {
+  const inputMetodo = document.getElementById('metodoPagoGasto');
+  const btnEfec = document.getElementById('btnMetodoEfectivo');
+  const btnTc = document.getElementById('btnMetodoTC');
+  const divTc = document.getElementById('divSelectorTarjeta');
+  const btnGuardar = document.getElementById('btnGuardarGasto');
+
+  if (!inputMetodo) return;
+
+  if (metodo === 'Tarjeta de Crédito') {
+    const tarjetas = calcularEstadoTarjetas();
+    if (tarjetas.length === 0) {
+      toast('Primero agrega una tarjeta de crédito en Ajustes', false);
+      window.mostrarVista('config');
+      return;
+    }
+    inputMetodo.value = 'Tarjeta de Crédito';
+    if (btnTc) btnTc.className = 'py-3 px-3 rounded-2xl border-2 border-indigo-600 bg-indigo-600 text-white text-xs font-bold flex items-center justify-center gap-2 transition-all shadow-md shadow-indigo-600/20';
+    if (btnEfec) btnEfec.className = 'py-3 px-3 rounded-2xl border border-slate-200 bg-slate-50 text-slate-600 hover:border-slate-300 text-xs font-bold flex items-center justify-center gap-2 transition-all';
+    if (divTc) divTc.classList.remove('hidden');
+    if (btnGuardar) {
+      btnGuardar.innerText = 'Debitar de Tarjeta de Crédito';
+      btnGuardar.className = 'w-full bg-indigo-600 active:scale-95 text-white font-bold py-4 rounded-2xl shadow-lg shadow-indigo-600/25 transition-all';
+    }
+    poblarSelectoresTarjetas();
+    window.actualizarInfoSaldoTarjeta();
+  } else {
+    inputMetodo.value = 'Efectivo/Débito';
+    if (btnEfec) btnEfec.className = 'py-3 px-3 rounded-2xl border-2 border-slate-900 bg-slate-900 text-white text-xs font-bold flex items-center justify-center gap-2 transition-all';
+    if (btnTc) btnTc.className = 'py-3 px-3 rounded-2xl border border-slate-200 bg-slate-50 text-slate-600 hover:border-indigo-300 text-xs font-bold flex items-center justify-center gap-2 transition-all';
+    if (divTc) divTc.classList.add('hidden');
+    if (btnGuardar) {
+      btnGuardar.innerText = 'Guardar Salida';
+      btnGuardar.className = 'w-full bg-slate-900 active:scale-95 text-white font-bold py-4 rounded-2xl shadow-lg shadow-slate-900/20 transition-all';
+    }
+  }
+};
+
+function poblarSelectoresTarjetas() {
+  const tarjetas = calcularEstadoTarjetas();
+  const selForm = document.getElementById('tarjetaGasto');
+  const selEdit = document.getElementById('editMovTarjeta');
+
+  const optionsHtml = tarjetas.map(t => 
+    `<option value="${t.id}">${esc(t.nombre)} (Disp: ${S(t.disponible)})</option>`
+  ).join('');
+
+  if (selForm) {
+    const prev = selForm.value;
+    selForm.innerHTML = optionsHtml;
+    if (prev && tarjetas.some(t => String(t.id) === String(prev))) selForm.value = prev;
+  }
+  if (selEdit) {
+    selEdit.innerHTML = optionsHtml;
+  }
+}
+
+window.actualizarInfoSaldoTarjeta = function() {
+  const sel = document.getElementById('tarjetaGasto');
+  const info = document.getElementById('infoSaldoTarjeta');
+  if (!sel || !info) return;
+
+  const tarjetas = calcularEstadoTarjetas();
+  const card = tarjetas.find(t => String(t.id) === String(sel.value));
+  if (card) {
+    info.innerText = `Disp: ${S(card.disponible)}`;
+    info.className = `text-[10px] font-bold px-2 py-0.5 rounded-md border ${card.disponible < 0 ? 'bg-rose-50 text-rose-600 border-rose-200' : 'bg-white text-indigo-600 border-indigo-100'}`;
+  }
+};
+
+window.registrarGastoConTarjeta = function(tarjetaId) {
+  window.mostrarVista('registro');
+  window.cambiarTab('gasto');
+  window.seleccionarMetodoPago('Tarjeta de Crédito');
+  const sel = document.getElementById('tarjetaGasto');
+  if (sel && tarjetaId) {
+    sel.value = tarjetaId;
+    window.actualizarInfoSaldoTarjeta();
+  }
+  setTimeout(() => document.getElementById('montoGasto')?.focus(), 150);
 };
 
 function calcularRango() {
@@ -421,28 +544,22 @@ document.addEventListener('DOMContentLoaded', () => {
   inicializarModuloMetas();
   renderMetasAhorro();
 
-  // --- CORRECCIÓN NATIVA DE ESPACIADO (SIN HUECOS BLANCOS) ---
-  // 1. Limpiar cualquier bloque extra del intento anterior
   const badProtector = document.getElementById('notch-protector');
   if (badProtector) badProtector.remove();
   const badStyle = document.getElementById('mobile-notch-fix');
   if (badStyle) badStyle.remove();
 
-  // 2. Habilitar soporte nativo de notch en el viewport (para iOS y Android moderno)
   let vp = document.querySelector('meta[name="viewport"]');
   if (vp && !vp.content.includes('viewport-fit=cover')) {
       vp.content += ', viewport-fit=cover';
   }
 
-  // 3. Aplicar espaciado seguro directamente al contenedor superior
   const candidatos = Array.from(document.querySelectorAll('div, header, nav')).filter(el => 
       el.textContent && el.textContent.includes('Wallet') && el.textContent.includes('MI SALDO')
   );
   
   if (candidatos.length > 0) {
       let headerWallet = candidatos[0];
-      
-      // Buscar el contenedor padre real que esté pegado arriba
       let curr = headerWallet;
       while(curr && curr !== document.body) {
           const pos = window.getComputedStyle(curr).position;
@@ -452,26 +569,16 @@ document.addEventListener('DOMContentLoaded', () => {
           }
           curr = curr.parentElement;
       }
-      
-      // Limpiamos la clase vieja por si se quedó registrada
       headerWallet.classList.remove('notch-safe-header');
       headerWallet.style.top = '0px';
-      
-      // Añadimos el padding-top (22px es el estándar de Android, env() para iOS)
       headerWallet.style.paddingTop = 'max(22px, env(safe-area-inset-top))';
-      
-      // IMPORTANTÍSIMO: Cambiamos la altura para que no aplaste tus textos internos si Tailwind le forzaba un tamaño (ej. h-16)
       headerWallet.style.height = 'auto';
       headerWallet.style.minHeight = 'fit-content';
-      
-      // Verificamos el fondo. Si es transparente por defecto, lo pintamos de blanco para que el padding quede del color del header.
       const bg = window.getComputedStyle(headerWallet).backgroundColor;
       if (bg === 'rgba(0, 0, 0, 0)' || bg === 'transparent') {
           headerWallet.style.backgroundColor = '#ffffff';
       }
   }
-  // --- FIN CORRECCIÓN ---
-
 
   const hoy = new Date();
   ['fechaGasto', 'fechaIngreso'].forEach(id => {
@@ -521,17 +628,19 @@ document.addEventListener('DOMContentLoaded', () => {
 /* CARGA BLINDADA */
 window.cargarDashboard = async function(silencioso = false) {
   try {
-    const [resG, resI, resC, resM] = await Promise.all([
+    const [resG, resI, resC, resM, resT] = await Promise.all([
       safeQuerySupabase(() => supabase.from('gastos').select('*').limit(50000).order('id', { ascending: false })),
       safeQuerySupabase(() => supabase.from('ingresos').select('*').limit(50000).order('id', { ascending: false })),
       safeQuerySupabase(() => supabase.from('configuracion').select('*').limit(5000)),
-      safeQuerySupabase(() => supabase.from('metas').select('*').order('id', { ascending: true }))
+      safeQuerySupabase(() => supabase.from('metas').select('*').order('id', { ascending: true })),
+      safeQuerySupabase(() => supabase.from('tarjetas_credito').select('*').order('id', { ascending: true }))
     ]);
 
     cacheDatos.gastos = resG.data.map(normalizar);
     cacheDatos.ingresos = resI.data.map(normalizar);
     cacheDatos.configuracion = resC.data.map(normalizar);
     cacheDatos.metas = resM.data.map(normalizar);
+    cacheDatos.tarjetas = resT.data.map(normalizar);
 
     cacheDatos.bcp = await fetchSafe('bcp_credito', 'bcp', 'bcpcredito');
     cacheDatos.bbva_credito = await fetchSafe('bbva_credito', 'bbvacredito', 'bbva');
@@ -557,7 +666,6 @@ function renderHeaderUsuario() {
   const dashView = document.getElementById('viewDash');
   if (!dashView) return;
 
-  // CORRECCIÓN: Respetamos la clase 'hidden' si la vista de registro o deudas está activa
   const estaOculto = dashView.classList.contains('hidden');
   dashView.className = 'w-full pb-24 lg:pb-8 px-4 max-w-7xl mx-auto' + (estaOculto ? ' hidden' : '');
 
@@ -584,6 +692,76 @@ function renderHeaderUsuario() {
     <button onclick="window.cerrarSesion()" class="bg-rose-50 hover:bg-rose-100 active:scale-95 text-rose-600 font-bold px-3.5 py-2 rounded-xl text-xs transition-all flex items-center gap-1.5 border border-rose-100">
       <i class="fa-solid fa-right-from-bracket"></i> <span class="hidden sm:inline">Salir</span>
     </button>`;
+}
+
+/* RENDERIZADO DE TARJETAS DE CRÉDITO EN DASHBOARD */
+function renderTarjetasCreditoDashboard() {
+  const contenedor = document.getElementById('panelTarjetasCredito');
+  if (!contenedor) return;
+
+  const tarjetas = calcularEstadoTarjetas();
+
+  if (tarjetas.length === 0) {
+    contenedor.innerHTML = '';
+    return;
+  }
+
+  let html = `
+    <div class="mb-4 animate-fade-in">
+      <div class="flex items-center justify-between mb-2 px-1">
+        <h3 class="text-[10px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+          <i class="fa-solid fa-credit-card text-indigo-500"></i> Tarjetas de Crédito (Cupo Disponible)
+        </h3>
+        <button onclick="window.mostrarVista('config')" class="text-[10px] font-bold text-indigo-600 hover:underline">Configurar</button>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+  `;
+
+  tarjetas.forEach(t => {
+    const barraColor = t.porcUso >= 85 ? 'bg-rose-500' : (t.porcUso >= 60 ? 'bg-amber-400' : 'bg-indigo-400');
+    const dispColor = t.disponible < 0 ? 'text-rose-300' : 'text-white';
+
+    html += `
+      <div class="bg-gradient-to-br from-indigo-950 via-slate-900 to-slate-900 rounded-3xl p-4 text-white border border-indigo-500/30 shadow-lg relative overflow-hidden">
+        <div class="absolute -right-8 -top-8 w-24 h-24 bg-indigo-500/20 rounded-full blur-xl pointer-events-none"></div>
+        <div class="flex justify-between items-start mb-2 relative z-10">
+          <div>
+            <span class="text-xs font-extrabold tracking-tight text-indigo-200 flex items-center gap-1.5">
+              <i class="fa-solid fa-credit-card text-indigo-400"></i> ${esc(t.nombre)}
+            </span>
+            <p class="text-[9px] text-slate-400 mt-0.5">Corte: día ${t.dia_corte || '—'} · Pago: día ${t.dia_pago || '—'}</p>
+          </div>
+          <span class="text-[10px] font-bold bg-white/10 text-indigo-200 px-2 py-0.5 rounded-lg">${t.porcUso}% usado</span>
+        </div>
+
+        <div class="my-2.5 relative z-10">
+          <p class="text-[9px] uppercase tracking-wider font-bold text-indigo-300/80">Saldo Disponible</p>
+          <p class="text-2xl font-black tracking-tight ${dispColor}">${S(t.disponible)}</p>
+        </div>
+
+        <div class="w-full bg-slate-800 rounded-full h-1.5 mb-2.5 overflow-hidden relative z-10">
+          <div class="${barraColor} h-1.5 rounded-full transition-all" style="width: ${t.porcUso}%"></div>
+        </div>
+
+        <div class="flex justify-between items-center text-[10px] text-slate-300 mb-3 relative z-10">
+          <span>Consumido: <b class="text-rose-300">${S(t.consumido)}</b></span>
+          <span>Línea: <b class="text-slate-200">${S(t.linea)}</b></span>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2 relative z-10">
+          <button onclick="window.registrarGastoConTarjeta(${t.id})" class="bg-indigo-500 hover:bg-indigo-400 active:scale-95 text-white font-bold py-2 px-3 rounded-xl text-[11px] transition-all flex items-center justify-center gap-1.5 shadow-sm">
+            <i class="fa-solid fa-plus"></i> Gasto TC
+          </button>
+          <button onclick="window.abrirModalPagoTarjeta(${t.id})" class="bg-white/10 hover:bg-white/20 active:scale-95 text-white font-bold py-2 px-3 rounded-xl text-[11px] transition-all flex items-center justify-center gap-1.5 border border-white/10">
+            <i class="fa-solid fa-money-bill-transfer text-emerald-400"></i> Pagar
+          </button>
+        </div>
+      </div>
+    `;
+  });
+
+  html += `</div></div>`;
+  contenedor.innerHTML = html;
 }
 
 function garantizarContenedoresDashboard() {
@@ -626,7 +804,7 @@ function garantizarContenedoresDashboard() {
         <span class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400 text-xs">
           <i class="fa-solid fa-search"></i>
         </span>
-        <input type="text" id="inputBusquedaMovimientos" oninput="window.filtrarMovimientosBusqueda(this.value)" placeholder="Buscar por categoría, detalle o responsable..." class="w-full bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:border-sky-500">
+        <input type="text" id="inputBusquedaMovimientos" oninput="window.filtrarMovimientosBusqueda(this.value)" placeholder="Buscar por categoría, tarjeta, detalle..." class="w-full bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:border-sky-500">
       </div>
       <button onclick="window.exportarCSV()" class="bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold px-3.5 py-2 rounded-xl text-xs transition-all flex items-center justify-center gap-1.5 border border-emerald-200 flex-shrink-0">
         <i class="fa-solid fa-file-excel"></i> Exportar CSV
@@ -649,15 +827,20 @@ window.exportarCSV = function() {
   const filtro = calcularRango();
   const fDesdeStr = filtro.desde;
   const fHastaStr = filtro.hasta;
+  const mapaTarjetas = {};
+  (cacheDatos.tarjetas || []).forEach(t => { mapaTarjetas[t.id] = t.nombre; });
 
-  let lineas = ["ID,Tipo,Fecha,Categoria,Monto,Responsable,Detalle"];
+  let lineas = ["ID,Tipo,Fecha,Categoria,Monto,Metodo_Pago,Tarjeta,Responsable,Detalle"];
 
   [...cacheDatos.gastos, ...cacheDatos.ingresos].forEach(m => {
     const fStr = m.fecha ? String(m.fecha).substring(0, 10) : '';
     if (fStr >= fDesdeStr && fStr <= fHastaStr) {
-      const tipo = m.descripcion !== undefined ? 'Gasto' : 'Ingreso';
+      const esGasto = m.descripcion !== undefined;
+      const tipo = esGasto ? 'Gasto' : 'Ingreso';
+      const metodo = esGasto ? (m.metodo_pago || 'Efectivo/Débito') : 'Ingreso';
+      const tarjetaNombre = (esGasto && m.tarjeta_id) ? (mapaTarjetas[m.tarjeta_id] || '') : '';
       const detalle = String(m.descripcion || m.comentario || '').replace(/,/g, ' ');
-      lineas.push(`${m.id},${tipo},${fStr},"${esc(m.categoria)}",${m.monto},${esc(m.responsable || 'Jhonathan')},"${detalle}"`);
+      lineas.push(`${m.id},${tipo},${fStr},"${esc(m.categoria)}",${m.monto},"${esc(metodo)}","${esc(tarjetaNombre)}",${esc(m.responsable || 'Jhonathan')},"${detalle}"`);
     }
   });
 
@@ -677,8 +860,13 @@ function procesarYRenderizarDashboard() {
     if(etiq) etiq.innerText = filtro.etiqueta;
 
     renderHeaderUsuario();
+    renderTarjetasCreditoDashboard();
+    poblarSelectoresTarjetas();
     ocultarModulosSinUso();
     garantizarContenedoresDashboard();
+
+    const mapaTarjetas = {};
+    (cacheDatos.tarjetas || []).forEach(t => { mapaTarjetas[t.id] = t.nombre; });
 
     const selGasto = document.getElementById('categoriaGasto');
     const selIng = document.getElementById('categoriaIngreso');
@@ -709,7 +897,9 @@ function procesarYRenderizarDashboard() {
       if(selIng) selIng.appendChild(o);
     });
 
-    let totalIngresos = 0, totalGastos = 0;
+    // SALDO EFECTIVO / DÉBITO:
+    // Los gastos cargados a 'Tarjeta de Crédito' NO restan del efectivo hasta que se haga un 'Pago Tarjeta'.
+    let totalIngresos = 0, totalGastosEfectivo = 0;
     const statsResp = { 'Jhonathan': { in: 0, out: 0 }, 'Sindy': { in: 0, out: 0 } };
 
     cacheDatos.ingresos.forEach(i => {
@@ -721,12 +911,16 @@ function procesarYRenderizarDashboard() {
 
     cacheDatos.gastos.forEach(g => {
       const m = Number(g.monto) || 0;
-      totalGastos += m;
-      const resp = g.responsable || 'Jhonathan';
-      if(statsResp[resp]) statsResp[resp].out += m;
+      const metodo = String(g.metodo_pago || 'Efectivo/Débito').toLowerCase();
+      const esCompraConTC = metodo === 'tarjeta de crédito';
+      if (!esCompraConTC) {
+        totalGastosEfectivo += m;
+        const resp = g.responsable || 'Jhonathan';
+        if(statsResp[resp]) statsResp[resp].out += m;
+      }
     });
 
-    let saldoHist = totalIngresos - totalGastos;
+    let saldoHist = totalIngresos - totalGastosEfectivo;
     let saldoMiUsuario = 0;
     if (usuarioActual && statsResp[usuarioActual]) {
         saldoMiUsuario = statsResp[usuarioActual].in - statsResp[usuarioActual].out;
@@ -742,7 +936,7 @@ function procesarYRenderizarDashboard() {
     }
 
     if(document.getElementById('sbIngresos')) document.getElementById('sbIngresos').innerText = totalIngresos.toLocaleString('es-PE', { minimumFractionDigits: 2 });
-    if(document.getElementById('sbGastos')) document.getElementById('sbGastos').innerText = totalGastos.toLocaleString('es-PE', { minimumFractionDigits: 2 });
+    if(document.getElementById('sbGastos')) document.getElementById('sbGastos').innerText = totalGastosEfectivo.toLocaleString('es-PE', { minimumFractionDigits: 2 });
 
     if(document.getElementById('jhoSaldo')) document.getElementById('jhoSaldo').innerText = S(statsResp['Jhonathan'].in - statsResp['Jhonathan'].out);
     if(document.getElementById('sinSaldo')) document.getElementById('sinSaldo').innerText = S(statsResp['Sindy'].in - statsResp['Sindy'].out);
@@ -751,6 +945,7 @@ function procesarYRenderizarDashboard() {
     const fHastaStr = filtro.hasta;
 
     let ingresosPeriodo = 0, gastosPeriodo = 0;
+    let gastosPeriodoEfec = 0, gastosPeriodoTC = 0;
     let gastosPorCat = {}, gastosPorGrupo = {};
     let ingresosPorRespCat = { 'Jhonathan': {}, 'Sindy': {} };
     let ingresosPorResp = { 'Jhonathan': 0, 'Sindy': 0 };
@@ -768,7 +963,7 @@ function procesarYRenderizarDashboard() {
         const targetUser = ingresosPorRespCat[resp] ? resp : 'Jhonathan';
         ingresosPorRespCat[targetUser][cat] = (ingresosPorRespCat[targetUser][cat] || 0) + m;
       }
-      movimientos.push({ id: i.id, tipo: 'Ingreso', fecha: fStr, categoria: cat, monto: m, responsable: resp, detalle: i.comentario || i.descripcion || '' });
+      movimientos.push({ id: i.id, tipo: 'Ingreso', fecha: fStr, categoria: cat, monto: m, responsable: resp, detalle: i.comentario || i.descripcion || '', metodo_pago: 'Ingreso', tarjeta_nombre: '' });
     });
 
     cacheDatos.gastos.forEach(g => {
@@ -776,20 +971,31 @@ function procesarYRenderizarDashboard() {
       const m = Number(g.monto) || 0;
       const resp = g.responsable || 'Jhonathan';
       const cat = g.categoria || 'Otros';
+      const metodo = g.metodo_pago || 'Efectivo/Débito';
+      const metodoLower = String(metodo).toLowerCase();
+      const esPagoTC = metodoLower === 'pago tarjeta';
+      const esCompraTC = metodoLower === 'tarjeta de crédito';
+      const tarjetaNombre = g.tarjeta_id ? (mapaTarjetas[g.tarjeta_id] || 'Tarjeta') : '';
       
-      if (fStr >= fDesdeStr && fStr <= fHastaStr) {
+      if (fStr >= fDesdeStr && fStr <= fHastaStr && !esPagoTC) {
         gastosPeriodo += m;
+        if (esCompraTC) gastosPeriodoTC += m;
+        else gastosPeriodoEfec += m;
+
         gastosPorCat[cat] = (gastosPorCat[cat] || 0) + m;
         const grp = grupoDeCat[cat] || 'General';
         if (!gastosPorGrupo[grp]) gastosPorGrupo[grp] = { total: 0, subcats: {} };
         gastosPorGrupo[grp].total += m;
         gastosPorGrupo[grp].subcats[cat] = (gastosPorGrupo[grp].subcats[cat] || 0) + m;
       }
-      movimientos.push({ id: g.id, tipo: 'Gasto', fecha: fStr, categoria: cat, monto: m, responsable: resp, detalle: g.descripcion || '' });
+      movimientos.push({ id: g.id, tipo: 'Gasto', fecha: fStr, categoria: cat, monto: m, responsable: resp, detalle: g.descripcion || '', metodo_pago: metodo, tarjeta_nombre: tarjetaNombre });
     });
 
     if(document.getElementById('periodoIngresos')) document.getElementById('periodoIngresos').innerText = S(ingresosPeriodo);
     if(document.getElementById('periodoGastos')) document.getElementById('periodoGastos').innerText = S(gastosPeriodo);
+    if(document.getElementById('desgloseMetodoPeriodo')) {
+      document.getElementById('desgloseMetodoPeriodo').innerText = `Efec: ${S(gastosPeriodoEfec)} · TC: ${S(gastosPeriodoTC)}`;
+    }
     if(document.getElementById('periodoJhoIn')) document.getElementById('periodoJhoIn').innerText = 'Jho: ' + S(ingresosPorResp['Jhonathan'] || 0);
     if(document.getElementById('periodoSinIn')) document.getElementById('periodoSinIn').innerText = 'Sin: ' + S(ingresosPorResp['Sindy'] || 0);
 
@@ -800,7 +1006,7 @@ function procesarYRenderizarDashboard() {
       elRes.className = 'text-[10px] mt-1 font-bold ' + (resPer >= 0 ? 'text-emerald-600' : 'text-rose-600');
     }
 
-    // Inyección de Ingresos por Categoría en el contenedor preparado
+    // Inyección de Ingresos por Categoría
     let panelIngCat = document.getElementById('panelIngresosCat');
     const contenedorDestino = document.getElementById('contenedorIngresosCategoria');
     
@@ -891,7 +1097,8 @@ function procesarYRenderizarDashboard() {
                     if (s.monto > 0) {
                         const movsCat = cacheDatos.gastos.filter(item => {
                             const fStr = item.fecha ? String(item.fecha).substring(0, 10) : '';
-                            return item.categoria === s.cat && fStr >= fDesdeStr && fStr <= fHastaStr;
+                            const esPagoTC = String(item.metodo_pago || '').toLowerCase() === 'pago tarjeta';
+                            return !esPagoTC && item.categoria === s.cat && fStr >= fDesdeStr && fStr <= fHastaStr;
                         }).sort((a, b) => {
                             const fA = a.fecha || '';
                             const fB = b.fecha || '';
@@ -901,10 +1108,12 @@ function procesarYRenderizarDashboard() {
 
                         let movsHtml = '';
                         movsCat.forEach(m => {
+                            const esTC = String(m.metodo_pago || '').toLowerCase() === 'tarjeta de crédito';
+                            const badgeTc = esTC ? `<span class="text-[8px] font-bold bg-indigo-50 text-indigo-600 border border-indigo-200 px-1.5 py-0.5 rounded ml-1"><i class="fa-solid fa-credit-card"></i> ${esc(mapaTarjetas[m.tarjeta_id] || 'TC')}</span>` : '';
                             movsHtml += `
                             <div class="bg-white p-2 rounded-xl border border-slate-200/60 text-[10px] mb-1.5 flex items-center justify-between gap-2 shadow-2xs">
                                 <div class="min-w-0 flex-1">
-                                    <p class="font-bold text-slate-800 truncate">${esc(m.descripcion || 'Sin detalle')}</p>
+                                    <p class="font-bold text-slate-800 truncate">${esc(m.descripcion || 'Sin detalle')} ${badgeTc}</p>
                                     <p class="text-[9px] text-slate-400">${esc(m.fecha)} · <i class="fa-solid fa-user text-sky-500"></i> ${esc(m.responsable || 'Jhonathan')}</p>
                                 </div>
                                 <div class="text-right flex items-center gap-2 flex-shrink-0">
@@ -964,7 +1173,7 @@ function procesarYRenderizarDashboard() {
 
       const filtrados = movimientos.filter(m => {
         if (!filtroBusquedaMovimientos) return true;
-        const texto = `${m.categoria} ${m.responsable} ${m.detalle}`.toLowerCase();
+        const texto = `${m.categoria} ${m.responsable} ${m.detalle} ${m.metodo_pago} ${m.tarjeta_nombre}`.toLowerCase();
         return texto.includes(filtroBusquedaMovimientos);
       });
 
@@ -973,17 +1182,35 @@ function procesarYRenderizarDashboard() {
       } else {
           filtrados.slice(0, 50).forEach(m => {
             const ing = m.tipo === 'Ingreso';
+            const metodoLower = String(m.metodo_pago || '').toLowerCase();
+            const esTC = metodoLower === 'tarjeta de crédito';
+            const esPagoTC = metodoLower === 'pago tarjeta';
+
+            let iconBg = ing ? 'bg-emerald-50 text-emerald-600 border-emerald-100' : 'bg-rose-50 text-rose-600 border-rose-100';
+            let iconClass = ing ? 'fa-arrow-down' : 'fa-arrow-up';
+            let badgeMetodo = '';
+
+            if (esTC) {
+              iconBg = 'bg-indigo-50 text-indigo-600 border-indigo-100';
+              iconClass = 'fa-credit-card';
+              badgeMetodo = `<span class="inline-flex items-center gap-1 text-[8px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 px-1.5 py-0.2 rounded ml-1"><i class="fa-solid fa-credit-card"></i> ${esc(m.tarjeta_nombre || 'TC')}</span>`;
+            } else if (esPagoTC) {
+              iconBg = 'bg-sky-50 text-sky-600 border-sky-100';
+              iconClass = 'fa-money-bill-transfer';
+              badgeMetodo = `<span class="inline-flex items-center gap-1 text-[8px] font-bold bg-sky-50 text-sky-700 border border-sky-200 px-1.5 py-0.2 rounded ml-1">Pago TC</span>`;
+            }
+
             panelMov.innerHTML += `
               <div class="flex items-center gap-3 py-2.5 border-b border-slate-50 last:border-0 cursor-pointer hover:bg-slate-50 rounded-lg px-2 -mx-2 transition-colors group" onclick="editarMov(${m.id}, '${m.tipo}')">
-                <div class="w-8 h-8 rounded-xl flex items-center justify-center ${ing ? 'bg-emerald-50 text-emerald-600' : 'bg-rose-50 text-rose-600'} flex-shrink-0 text-xs font-bold shadow-sm border border-${ing ? 'emerald' : 'rose'}-100">
-                  <i class="fa-solid ${ing ? 'fa-arrow-down' : 'fa-arrow-up'}"></i>
+                <div class="w-8 h-8 rounded-xl flex items-center justify-center ${iconBg} flex-shrink-0 text-xs font-bold shadow-sm border">
+                  <i class="fa-solid ${iconClass}"></i>
                 </div>
                 <div class="flex-1 min-w-0">
-                  <p class="text-[11px] font-bold text-slate-800 truncate leading-tight">${esc(m.categoria)}</p>
+                  <p class="text-[11px] font-bold text-slate-800 truncate leading-tight">${esc(m.categoria)}${badgeMetodo}</p>
                   <p class="text-[9px] text-slate-400 truncate mt-0.5">${esc(m.fecha)} · ${esc(m.responsable)} ${m.detalle ? '· '+esc(m.detalle) : ''}</p>
                 </div>
                 <div class="text-right flex flex-col justify-center items-end gap-1">
-                  <span class="text-[11px] font-bold block ${ing ? 'text-emerald-600' : 'text-slate-800'}">${ing ? '+' : '−'}${S(m.monto)}</span>
+                  <span class="text-[11px] font-bold block ${ing ? 'text-emerald-600' : (esTC ? 'text-indigo-700' : 'text-slate-800')}">${ing ? '+' : '−'}${S(m.monto)}</span>
                   <span class="text-[9px] font-bold text-slate-400 bg-slate-100 hover:bg-sky-50 hover:text-sky-600 hover:border-sky-200 transition-colors flex items-center gap-1 px-2 py-0.5 rounded border border-slate-200"><i class="fa-solid fa-pen"></i> Editar</span>
                 </div>
               </div>`;
@@ -1257,12 +1484,21 @@ window.enviarGasto = async function(e) {
     const monto = parseFloat(document.getElementById('montoGasto')?.value || 0);
     if(monto <= 0) throw new Error("Monto inválido");
 
+    const metodoPago = document.getElementById('metodoPagoGasto')?.value || 'Efectivo/Débito';
+    const tarjetaIdVal = document.getElementById('tarjetaGasto')?.value;
+
+    if (metodoPago === 'Tarjeta de Crédito' && !tarjetaIdVal) {
+      throw new Error("Selecciona una tarjeta de crédito");
+    }
+
     const payload = {
       fecha: document.getElementById('fechaGasto')?.value || iso(new Date()),
       categoria: document.getElementById('categoriaGasto')?.value || 'Gasto',
       monto: monto,
       responsable: document.getElementById('responsableGasto')?.value || usuarioActual || 'Jhonathan',
-      descripcion: document.getElementById('descripcionGasto')?.value || ''
+      descripcion: document.getElementById('descripcionGasto')?.value || '',
+      metodo_pago: metodoPago,
+      tarjeta_id: metodoPago === 'Tarjeta de Crédito' ? Number(tarjetaIdVal) : null
     };
 
     const { error } = await supabase.from('gastos').insert([payload]);
@@ -1270,14 +1506,83 @@ window.enviarGasto = async function(e) {
     
     if(btn) { btn.innerText = 'Guardar Salida'; btn.disabled = false; }
     document.getElementById('formGasto')?.reset();
-    toast('Gasto guardado con éxito', true);
-    mostrarVista('dash'); // Regresar limpiamente al panel
+    window.seleccionarMetodoPago('Efectivo/Débito');
+    toast(metodoPago === 'Tarjeta de Crédito' ? 'Gasto debitado de tu tarjeta de crédito' : 'Gasto guardado con éxito', true);
+    window.mostrarVista('dash');
     cargarDashboard();
   } catch(err) {
     if(btn) { btn.innerText = 'Guardar Salida'; btn.disabled = false; }
     toast(err.message, false);
   }
 }
+
+/* MODAL Y ENVÍO DE PAGO DE TARJETA DE CRÉDITO */
+window.abrirModalPagoTarjeta = function(tarjetaId) {
+  const tarjetas = calcularEstadoTarjetas();
+  const card = tarjetas.find(t => String(t.id) === String(tarjetaId));
+  if (!card) return;
+
+  document.getElementById('pagoTcTarjetaId').value = card.id;
+  document.getElementById('pagoTcTitulo').innerText = `Pagar ${card.nombre}`;
+  document.getElementById('pagoTcDeudaActual').innerText = S(card.consumido);
+  document.getElementById('pagoTcDeudaActual').dataset.valor = card.consumido;
+  document.getElementById('pagoTcMonto').value = card.consumido > 0 ? card.consumido.toFixed(2) : '';
+  document.getElementById('pagoTcFecha').value = iso(new Date());
+  if (usuarioActual) document.getElementById('pagoTcResponsable').value = usuarioActual;
+
+  const modal = document.getElementById('modalPagoTarjeta');
+  modal.classList.remove('hidden');
+  modal.classList.add('flex');
+};
+
+window.cerrarModalPagoTarjeta = function() {
+  const modal = document.getElementById('modalPagoTarjeta');
+  if (modal) {
+    modal.classList.add('hidden');
+    modal.classList.remove('flex');
+  }
+};
+
+window.rellenarDeudaTotalTc = function() {
+  const deuda = parseFloat(document.getElementById('pagoTcDeudaActual')?.dataset.valor || 0);
+  if (deuda > 0) document.getElementById('pagoTcMonto').value = deuda.toFixed(2);
+};
+
+window.enviarPagoTarjeta = async function(e) {
+  if (e) e.preventDefault();
+  const btn = document.getElementById('btnGuardarPagoTc');
+  if (btn) { btn.innerText = 'Procesando...'; btn.disabled = true; }
+
+  try {
+    const tarjetaId = Number(document.getElementById('pagoTcTarjetaId').value);
+    const monto = parseFloat(document.getElementById('pagoTcMonto').value || 0);
+    if (monto <= 0) throw new Error('Ingresa un monto mayor a 0');
+
+    const card = (cacheDatos.tarjetas || []).find(t => String(t.id) === String(tarjetaId));
+    const nombreTarjeta = card ? card.nombre : 'Tarjeta de Crédito';
+
+    const payload = {
+      fecha: document.getElementById('pagoTcFecha').value || iso(new Date()),
+      categoria: nombreTarjeta,
+      monto: monto,
+      responsable: document.getElementById('pagoTcResponsable').value || usuarioActual || 'Jhonathan',
+      descripcion: `Abono / Pago a ${nombreTarjeta}`,
+      metodo_pago: 'Pago Tarjeta',
+      tarjeta_id: tarjetaId
+    };
+
+    const { error } = await supabase.from('gastos').insert([payload]);
+    if (error) throw error;
+
+    toast(`Pago de ${S(monto)} registrado y cupo restaurado`, true);
+    window.cerrarModalPagoTarjeta();
+    cargarDashboard();
+  } catch (err) {
+    toast('Error al pagar tarjeta: ' + err.message, false);
+  } finally {
+    if (btn) { btn.innerText = 'Confirmar Pago de Tarjeta'; btn.disabled = false; }
+  }
+};
 
 window.enviarIngreso = async function(e) {
   if(e) e.preventDefault();
@@ -1302,7 +1607,7 @@ window.enviarIngreso = async function(e) {
     if(btn) { btn.innerText = 'Guardar Entrada'; btn.disabled = false; }
     document.getElementById('formIngreso')?.reset();
     toast('Ingreso guardado con éxito', true);
-    mostrarVista('dash'); // Regresar limpiamente al panel
+    window.mostrarVista('dash');
     cargarDashboard();
   } catch(err) {
     if(btn) { btn.innerText = 'Guardar Entrada'; btn.disabled = false; }
@@ -1318,6 +1623,14 @@ window.eliminarMov = async function(id, tipo) {
   else { toast('Eliminado correctamente', true); cargarDashboard(); cerrarModalEdicion(); }
 }
 
+window.toggleEditMovTarjeta = function() {
+  const metodo = document.getElementById('editMovMetodoPago')?.value || 'Efectivo/Débito';
+  const divTc = document.getElementById('divEditMovTarjeta');
+  if (divTc) {
+    divTc.classList.toggle('hidden', metodo === 'Efectivo/Débito');
+  }
+};
+
 window.editarMov = function(id, tipo) {
   const lista = tipo === 'Gasto' ? cacheDatos.gastos : cacheDatos.ingresos;
   const item = lista.find(x => x.id === id);
@@ -1330,6 +1643,19 @@ window.editarMov = function(id, tipo) {
   if(getE('editMovFecha')) getE('editMovFecha').value = item.fecha ? String(item.fecha).substring(0, 10) : '';
   if(getE('editMovResponsable')) getE('editMovResponsable').value = item.responsable || 'Jhonathan';
   if(getE('editMovDetalle')) getE('editMovDetalle').value = item.descripcion || item.comentario || '';
+
+  const divMetodo = getE('divEditMovMetodo');
+  if (divMetodo) {
+    divMetodo.classList.toggle('hidden', tipo !== 'Gasto');
+    if (tipo === 'Gasto') {
+      poblarSelectoresTarjetas();
+      const selMet = getE('editMovMetodoPago');
+      const selTc = getE('editMovTarjeta');
+      if (selMet) selMet.value = item.metodo_pago || 'Efectivo/Débito';
+      if (selTc && item.tarjeta_id) selTc.value = item.tarjeta_id;
+      window.toggleEditMovTarjeta();
+    }
+  }
 
   const selCat = getE('editMovCategoria');
   if(selCat) {
@@ -1380,6 +1706,13 @@ window.enviarEdicionMovimiento = async function(e) {
           else payload.comentario = det.value;
       }
 
+      if (tipo === 'Gasto') {
+        const metodo = getE('editMovMetodoPago')?.value || 'Efectivo/Débito';
+        const tarjetaId = getE('editMovTarjeta')?.value;
+        payload.metodo_pago = metodo;
+        payload.tarjeta_id = (metodo !== 'Efectivo/Débito' && tarjetaId) ? Number(tarjetaId) : null;
+      }
+
       const { error } = await supabase.from(tabla).update(payload).eq('id', id);
       if (error) throw error;
       
@@ -1391,6 +1724,7 @@ window.enviarEdicionMovimiento = async function(e) {
   }
 }
 
+/* CONFIGURACIÓN: CATEGORÍAS + TARJETAS DE CRÉDITO + CONTRASEÑA */
 function renderConfiguracion() {
   const cont = document.getElementById('contenedorGrupos');
   if(!cont) return;
@@ -1425,7 +1759,89 @@ function renderConfiguracion() {
   cont.innerHTML = html;
 
   const viewConfig = document.getElementById('viewConfig');
-  if (viewConfig && !document.getElementById('seccionCambioClaveConfig')) {
+  if (!viewConfig) return;
+
+  // Bloque de Gestión de Tarjetas de Crédito
+  let divTarjetas = document.getElementById('seccionTarjetasConfig');
+  if (!divTarjetas) {
+    divTarjetas = document.createElement('div');
+    divTarjetas.id = 'seccionTarjetasConfig';
+    divTarjetas.className = 'bg-white rounded-3xl border border-slate-200/80 p-5 shadow-sm mt-5';
+    viewConfig.appendChild(divTarjetas);
+  }
+
+  const tarjetasCalc = calcularEstadoTarjetas();
+  let tarjetasHtml = `
+    <div class="flex justify-between items-center mb-4">
+      <div>
+        <h3 class="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-2">
+          <i class="fa-solid fa-credit-card text-indigo-500"></i> Tarjetas de Crédito
+        </h3>
+        <p class="text-[10px] text-slate-400 mt-0.5">Define la línea de crédito para controlar el saldo disponible al registrar gastos.</p>
+      </div>
+    </div>
+
+    <form onsubmit="window.crearTarjetaCredito(event)" class="grid grid-cols-1 sm:grid-cols-6 gap-2.5 bg-slate-50 p-3.5 rounded-2xl border border-slate-200/70 mb-4">
+      <div class="sm:col-span-2">
+        <label class="block text-[9px] font-bold text-slate-500 uppercase mb-1">Nombre Tarjeta</label>
+        <input type="text" id="nuevaTcNombre" required placeholder="Ej: BBVA Tarjeta, BCP Visa..." class="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-xs font-bold">
+      </div>
+      <div>
+        <label class="block text-[9px] font-bold text-slate-500 uppercase mb-1">Línea Total (S/)</label>
+        <input type="number" step="0.01" min="1" id="nuevaTcLinea" required placeholder="3000.00" class="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-xs font-bold">
+      </div>
+      <div>
+        <label class="block text-[9px] font-bold text-slate-500 uppercase mb-1">Consumo Previo</label>
+        <input type="number" step="0.01" min="0" id="nuevaTcConsumoInicial" placeholder="0.00" class="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-xs font-bold">
+      </div>
+      <div class="grid grid-cols-2 gap-1.5">
+        <div>
+          <label class="block text-[9px] font-bold text-slate-500 uppercase mb-1">Corte</label>
+          <input type="number" min="1" max="31" id="nuevaTcDiaCorte" placeholder="15" class="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-xs font-bold text-center">
+        </div>
+        <div>
+          <label class="block text-[9px] font-bold text-slate-500 uppercase mb-1">Pago</label>
+          <input type="number" min="1" max="31" id="nuevaTcDiaPago" placeholder="05" class="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-xs font-bold text-center">
+        </div>
+      </div>
+      <div class="flex items-end">
+        <button type="submit" class="w-full bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white font-bold py-2.5 px-3 rounded-xl text-xs transition-all">
+          + Agregar
+        </button>
+      </div>
+    </form>
+
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+  `;
+
+  if (tarjetasCalc.length === 0) {
+    tarjetasHtml += `<p class="text-xs text-slate-400 col-span-2">No tienes tarjetas configuradas aún.</p>`;
+  } else {
+    tarjetasCalc.forEach(t => {
+      tarjetasHtml += `
+        <div class="border border-slate-200 rounded-2xl p-3.5 flex justify-between items-center bg-slate-50/50">
+          <div>
+            <p class="text-xs font-bold text-slate-800">${esc(t.nombre)}</p>
+            <p class="text-[10px] text-slate-500 mt-0.5">Línea: <b>${S(t.linea)}</b> · Disp: <b class="text-indigo-600">${S(t.disponible)}</b></p>
+            <p class="text-[9px] text-slate-400">Corte: día ${t.dia_corte || '—'} · Pago: día ${t.dia_pago || '—'}</p>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button onclick="window.editarTarjetaCredito(${t.id})" class="bg-white border border-slate-200 text-slate-600 hover:text-indigo-600 px-2.5 py-1.5 rounded-xl text-[10px] font-bold transition-colors">
+              <i class="fa-solid fa-pen"></i> Editar
+            </button>
+            <button onclick="window.eliminarTarjetaCredito(${t.id})" class="bg-rose-50 border border-rose-100 text-rose-600 hover:bg-rose-100 px-2.5 py-1.5 rounded-xl text-[10px] font-bold transition-colors" title="Desactivar">
+              <i class="fa-solid fa-trash"></i>
+            </button>
+          </div>
+        </div>
+      `;
+    });
+  }
+
+  tarjetasHtml += `</div>`;
+  divTarjetas.innerHTML = tarjetasHtml;
+
+  if (!document.getElementById('seccionCambioClaveConfig')) {
       const divSeguridad = document.createElement('div');
       divSeguridad.id = 'seccionCambioClaveConfig';
       divSeguridad.className = 'bg-white rounded-3xl border border-slate-200/80 p-4 shadow-sm mt-4';
@@ -1446,6 +1862,72 @@ function renderConfiguracion() {
       viewConfig.appendChild(divSeguridad);
   }
 }
+
+window.crearTarjetaCredito = async function(e) {
+  if (e) e.preventDefault();
+  const nombre = document.getElementById('nuevaTcNombre')?.value.trim();
+  const linea = parseFloat(document.getElementById('nuevaTcLinea')?.value || 0);
+  const consumoInicial = parseFloat(document.getElementById('nuevaTcConsumoInicial')?.value || 0);
+  const diaCorteVal = parseInt(document.getElementById('nuevaTcDiaCorte')?.value || '', 10);
+  const diaPagoVal = parseInt(document.getElementById('nuevaTcDiaPago')?.value || '', 10);
+
+  if (!nombre || linea <= 0) { toast('Completa nombre y línea válida', false); return; }
+
+  const { error } = await supabase.from('tarjetas_credito').insert([{
+    nombre,
+    linea_total: linea,
+    consumo_inicial: consumoInicial,
+    dia_corte: isNaN(diaCorteVal) ? null : diaCorteVal,
+    dia_pago: isNaN(diaPagoVal) ? null : diaPagoVal,
+    activa: true
+  }]);
+
+  if (error) toast('Error al crear tarjeta: ' + error.message, false);
+  else {
+    toast('Tarjeta agregada con éxito', true);
+    cargarDashboard();
+  }
+};
+
+window.editarTarjetaCredito = async function(id) {
+  const card = (cacheDatos.tarjetas || []).find(t => String(t.id) === String(id));
+  if (!card) return;
+
+  const nuevaLinea = prompt(`Nueva línea de crédito total para ${card.nombre} (S/):`, card.linea_total);
+  if (nuevaLinea === null) return;
+  const lineaNum = parseFloat(nuevaLinea);
+  if (isNaN(lineaNum) || lineaNum <= 0) { toast('Monto inválido', false); return; }
+
+  const nuevoInicial = prompt(`Consumo previo inicial de ${card.nombre} (S/):`, card.consumo_inicial || 0);
+  if (nuevoInicial === null) return;
+  const inicialNum = parseFloat(nuevoInicial) || 0;
+
+  const nuevoCorte = prompt(`Día de corte de ${card.nombre} (1-31, opcional):`, card.dia_corte || '');
+  const nuevoPago = prompt(`Día de pago de ${card.nombre} (1-31, opcional):`, card.dia_pago || '');
+
+  const { error } = await supabase.from('tarjetas_credito').update({
+    linea_total: lineaNum,
+    consumo_inicial: inicialNum,
+    dia_corte: nuevoCorte ? parseInt(nuevoCorte, 10) : null,
+    dia_pago: nuevoPago ? parseInt(nuevoPago, 10) : null
+  }).eq('id', id);
+
+  if (error) toast('Error al actualizar tarjeta: ' + error.message, false);
+  else {
+    toast('Tarjeta actualizada', true);
+    cargarDashboard();
+  }
+};
+
+window.eliminarTarjetaCredito = async function(id) {
+  if (!confirm('¿Desactivar esta tarjeta de crédito? Tus gastos históricos se mantendrán intactos.')) return;
+  const { error } = await supabase.from('tarjetas_credito').update({ activa: false }).eq('id', id);
+  if (error) toast('Error: ' + error.message, false);
+  else {
+    toast('Tarjeta desactivada', true);
+    cargarDashboard();
+  }
+};
 
 window.abrirModalEdicionCategoria = function(id) {
     const cat = cacheDatos.configuracion.find(c => c.id === id);
@@ -1559,14 +2041,10 @@ window.togglePorTipo = function() {
   if(document.getElementById('divConfPresupuesto')) document.getElementById('divConfPresupuesto').style.display = esIngreso ? 'none' : 'block';
 }
 
-verificarAutenticacion();
-
-
 function inicializarModuloMetas() {
   const dashView = document.getElementById('viewDash');
   if (!dashView) return;
 
-  // Crear contenedor de la vista Metas
   let viewMetas = document.getElementById('viewMetas');
   if (!viewMetas) {
       viewMetas = document.createElement('div');
@@ -1575,13 +2053,11 @@ function inicializarModuloMetas() {
       dashView.parentNode.insertBefore(viewMetas, dashView.nextSibling);
   }
 
-  // Clonar e inyectar el botón en TODOS los menús (Móvil y Escritorio)
   const navItems = document.querySelectorAll('.nav-item');
   const navContainers = new Set();
   navItems.forEach(item => navContainers.add(item.parentNode));
 
   navContainers.forEach(navContainer => {
-      // Evitar duplicados si ya se inyectó en este contenedor
       if (!navContainer.querySelector('.nav-item[data-vista="metas"]')) {
           const templateBtn = navContainer.querySelector('.nav-item');
           if (!templateBtn) return;
@@ -1589,22 +2065,13 @@ function inicializarModuloMetas() {
           const btnMetas = templateBtn.cloneNode(true);
           btnMetas.dataset.vista = 'metas';
           btnMetas.classList.remove('activo');
-          
-          // Reemplazar el ícono y texto manteniendo las clases base del botón original
           btnMetas.innerHTML = '<i class="fa-solid fa-bullseye text-lg mb-1 block"></i><span class="text-[10px] font-bold">Metas</span>';
           
-          // Buscar el botón de 'Ajustes' o 'Config' para ponerlo justo antes
           const btnAjustes = navContainer.querySelector('.nav-item[data-vista="config"]');
+          if (btnAjustes) navContainer.insertBefore(btnMetas, btnAjustes);
+          else navContainer.appendChild(btnMetas);
           
-          if (btnAjustes) {
-              navContainer.insertBefore(btnMetas, btnAjustes);
-          } else {
-              // Si no hay ajustes, lo ponemos al final
-              navContainer.appendChild(btnMetas);
-          }
-          
-          // Asignar el evento para cambiar de vista
-          btnMetas.addEventListener('click', () => mostrarVista('metas'));
+          btnMetas.addEventListener('click', () => window.mostrarVista('metas'));
       }
   });
 }
@@ -1666,15 +2133,10 @@ window.renderMetasAhorro = function() {
         });
     }
 
-    html += `
-            </div>
-        </div>
-    </div>`;
-    
+    html += `</div></div></div>`;
     contenedor.innerHTML = html;
 };
 
-// CRUD PARA METAS
 window.abrirModalNuevaMeta = function() {
     let modal = document.getElementById('modalNuevaMeta');
     if (!modal) {
@@ -1838,4 +2300,3 @@ window.eliminarMeta = async function(id) {
         toast('Error al eliminar: ' + err.message, false);
     }
 }
-
