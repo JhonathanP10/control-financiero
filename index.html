@@ -23,12 +23,11 @@
     input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
     optgroup { font-weight: 700; color: #475569; } option { font-weight: 500; color: #1e293b; }
     .nav-item.activo { background-color: rgba(255,255,255,.12); color: #fff; }
-    .nav-item.activo i { color: #38bdf8; } /* Toque de color en iconos activos */
+    .nav-item.activo i { color: #38bdf8; }
     .chip { border: 1px solid #e2e8f0; background: #fff; color: #475569; }
     .chip.activo { background: #0f172a; border-color: #0f172a; color: #fff; }
     .scroll-fino::-webkit-scrollbar { width: 4px; }
     .scroll-fino::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 99px; }
-    /* Animaciones suaves para la app */
     .animate-fade-in { animation: fadeIn 0.3s ease-in-out; }
     @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
   </style>
@@ -105,13 +104,16 @@
         </div>
       </div>
 
+      <!-- Contenedor Dinámico de Tarjetas de Crédito -->
+      <div id="panelTarjetasCredito"></div>
+
       <div class="grid grid-cols-1 xl:grid-cols-3 gap-4 lg:gap-6">
         <div class="xl:col-span-2 space-y-4 lg:space-y-6">
 
           <!-- Tarjetas de Resumen (Optimizadas para PC) -->
           <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 lg:gap-4 relative z-10" id="resumenGrid">
               
-              <!-- 1. Saldo Histórico (Ocupa 3 columnas en PC) -->
+              <!-- 1. Saldo Histórico -->
               <div class="lg:col-span-3 bg-slate-900 rounded-3xl p-5 text-white shadow-xl shadow-slate-900/20 relative overflow-hidden group flex flex-col justify-between min-h-[140px] animate-fade-in">
                   <div class="absolute -right-10 -top-10 w-32 h-32 bg-sky-500/20 rounded-full blur-2xl group-hover:bg-sky-500/30 transition-colors"></div>
                   <div class="absolute -left-10 -bottom-10 w-32 h-32 bg-indigo-500/20 rounded-full blur-2xl group-hover:bg-indigo-500/30 transition-colors"></div>
@@ -129,7 +131,7 @@
                   </div>
               </div>
     
-              <!-- 2. Tarjetas de Periodo: Ingresos y Gastos (Ocupan 5 columnas en total en PC) -->
+              <!-- 2. Tarjetas de Periodo: Ingresos y Gastos -->
               <div class="lg:col-span-5 grid grid-cols-2 gap-3 lg:gap-4">
                   <!-- Ingresos Periodo -->
                   <div class="bg-white rounded-3xl p-4 lg:p-5 border border-slate-200/80 shadow-sm relative overflow-hidden flex flex-col justify-between min-h-[140px] animate-fade-in group hover:border-emerald-200 transition-colors">
@@ -156,14 +158,14 @@
                               <div class="w-6 h-6 rounded-lg bg-rose-50 text-rose-500 flex items-center justify-center text-xs group-hover:scale-110 transition-transform"><i class="fa-solid fa-arrow-up"></i></div>
                           </div>
                           <h3 class="text-xl lg:text-2xl font-black text-slate-800 tracking-tight break-all" id="periodoGastos">S/ 0.00</h3>
+                          <p id="desgloseMetodoPeriodo" class="text-[9px] font-semibold text-slate-400 mt-1">Efec: S/ 0.00 · TC: S/ 0.00</p>
                       </div>
                       <p id="periodoResultado" class="text-[10px] mt-2 font-bold text-slate-400 relative z-10 bg-slate-50 inline-block px-2 py-1 rounded-md w-max">Calculando...</p>
                   </div>
               </div>
     
-              <!-- 3. Contenedor Dinámico para "Ingresos por Categoría" (Ocupa 4 columnas en PC) -->
+              <!-- 3. Contenedor Dinámico para "Ingresos por Categoría" -->
               <div id="contenedorIngresosCategoria" class="lg:col-span-4 flex flex-col">
-                  <!-- El contenido se inyectará desde main.js -->
               </div>
     
           </div>
@@ -220,6 +222,30 @@
               <span class="text-xl font-bold text-slate-400">S/</span>
               <input type="number" step="0.01" class="w-32 text-center text-4xl font-extrabold text-slate-800 bg-transparent focus:outline-none" id="montoGasto" placeholder="0.00" required>
             </div>
+          </div>
+
+          <!-- SELECTOR DE MÉTODO DE PAGO (EFECTIVO VS TARJETA DE CRÉDITO) -->
+          <div class="mb-4">
+            <label class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5 block">¿De dónde se debita?</label>
+            <input type="hidden" id="metodoPagoGasto" value="Efectivo/Débito">
+            <div class="grid grid-cols-2 gap-2">
+              <button type="button" id="btnMetodoEfectivo" onclick="window.seleccionarMetodoPago('Efectivo/Débito')" class="py-3 px-3 rounded-2xl border-2 border-slate-900 bg-slate-900 text-white text-xs font-bold flex items-center justify-center gap-2 transition-all">
+                <i class="fa-solid fa-wallet"></i> Efectivo / Débito
+              </button>
+              <button type="button" id="btnMetodoTC" onclick="window.seleccionarMetodoPago('Tarjeta de Crédito')" class="py-3 px-3 rounded-2xl border border-slate-200 bg-slate-50 text-slate-600 hover:border-indigo-300 text-xs font-bold flex items-center justify-center gap-2 transition-all">
+                <i class="fa-solid fa-credit-card text-indigo-500"></i> Tarjeta Crédito
+              </button>
+            </div>
+          </div>
+
+          <!-- SELECTOR DE TARJETA (VISIBLE SOLO SI ELIGE TARJETA DE CRÉDITO) -->
+          <div id="divSelectorTarjeta" class="hidden mb-4 bg-indigo-50/70 border border-indigo-200/80 rounded-2xl p-3.5 animate-fade-in">
+            <div class="flex justify-between items-center mb-1.5">
+              <label class="text-[10px] font-bold uppercase tracking-wider text-indigo-700">Tarjeta a debitar</label>
+              <span id="infoSaldoTarjeta" class="text-[10px] font-bold text-indigo-600 bg-white px-2 py-0.5 rounded-md border border-indigo-100">Disp: S/ 0.00</span>
+            </div>
+            <select id="tarjetaGasto" onchange="window.actualizarInfoSaldoTarjeta()" class="w-full bg-white border border-indigo-200 py-2.5 px-3 rounded-xl focus:outline-none focus:border-indigo-500 text-xs font-bold text-slate-800"></select>
+            <p class="text-[10px] text-indigo-600/80 mt-1.5 font-medium"><i class="fa-solid fa-circle-info mr-1"></i>Se descontará del cupo disponible de tu tarjeta sin afectar tu saldo en efectivo.</p>
           </div>
           
           <div class="space-y-4 mb-6">
@@ -325,7 +351,7 @@
   </main>
 </div>
 
-<!-- NAVEGACIÓN INFERIOR MÓVIL OPTIMIZADA (APP-LIKE) -->
+<!-- NAVEGACIÓN INFERIOR MÓVIL OPTIMIZADA -->
 <nav class="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-xl border-t border-slate-200/80 flex justify-around pb-[env(safe-area-inset-bottom)]" id="navMovil">
   <button data-vista="dash" class="nav-item activo flex-1 py-3.5 text-[10px] font-bold text-slate-400 flex flex-col items-center gap-1.5 transition-colors">
     <i class="fa-solid fa-chart-pie text-lg"></i> <span>Panel</span>
@@ -349,11 +375,25 @@
       <h3 class="text-sm font-bold text-slate-800"><i class="fa-solid fa-pen text-sky-500 mr-2"></i> Editar Registro</h3>
       <button onclick="cerrarModalEdicion()" class="text-slate-400 hover:text-slate-700 w-8 h-8 flex items-center justify-center rounded-full bg-white border border-slate-200 active:scale-90 transition-all"><i class="fa-solid fa-xmark"></i></button>
     </div>
-    <form id="formEdicionMov" onsubmit="enviarEdicionMovimiento(event)" class="p-5 space-y-4">
+    <form id="formEdicionMov" onsubmit="enviarEdicionMovimiento(event)" class="p-5 space-y-3.5 max-h-[85vh] overflow-y-auto scroll-fino">
       <input type="hidden" id="editMovId"><input type="hidden" id="editMovTipo">
       <div>
         <label class="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Monto Modificado (S/)</label>
         <input type="number" step="0.01" id="editMovMonto" class="w-full text-2xl font-bold text-slate-800 bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none" required>
+      </div>
+      <div id="divEditMovMetodo" class="space-y-3">
+        <div>
+          <label class="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Método de Pago</label>
+          <select id="editMovMetodoPago" onchange="window.toggleEditMovTarjeta()" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs font-bold">
+            <option value="Efectivo/Débito">Efectivo / Débito</option>
+            <option value="Tarjeta de Crédito">Tarjeta de Crédito</option>
+            <option value="Pago Tarjeta">Pago de Tarjeta</option>
+          </select>
+        </div>
+        <div id="divEditMovTarjeta" class="hidden">
+          <label class="text-[10px] font-bold text-indigo-600 uppercase tracking-wider block mb-1">Tarjeta de Crédito</label>
+          <select id="editMovTarjeta" class="w-full bg-indigo-50/60 border border-indigo-200 rounded-xl p-3 text-xs font-bold text-slate-800"></select>
+        </div>
       </div>
       <div class="grid grid-cols-2 gap-3">
         <div>
@@ -376,6 +416,50 @@
         <input type="text" id="editMovDetalle" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs font-medium">
       </div>
       <button type="submit" id="btnGuardarEditMov" class="w-full bg-sky-500 active:scale-95 text-white font-bold py-3.5 rounded-xl shadow-lg shadow-sky-500/20 transition-all mt-2">Guardar cambios</button>
+    </form>
+  </div>
+</div>
+
+<!-- MODAL PARA PAGAR TARJETA DE CRÉDITO -->
+<div id="modalPagoTarjeta" class="fixed inset-0 z-50 hidden items-center justify-center p-4">
+  <div class="absolute inset-0 bg-slate-950/60 backdrop-blur-sm" onclick="window.cerrarModalPagoTarjeta()"></div>
+  <div class="bg-white rounded-3xl shadow-2xl w-full max-w-sm relative z-10 overflow-hidden animate-fade-in">
+    <div class="px-5 py-4 border-b border-slate-100 flex justify-between items-center bg-indigo-950 text-white">
+      <div class="flex items-center gap-2">
+        <i class="fa-solid fa-credit-card text-indigo-400"></i>
+        <h3 class="text-sm font-bold" id="pagoTcTitulo">Pagar Tarjeta</h3>
+      </div>
+      <button onclick="window.cerrarModalPagoTarjeta()" class="text-slate-300 hover:text-white w-8 h-8 flex items-center justify-center rounded-full bg-white/10 active:scale-90 transition-all"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <form onsubmit="window.enviarPagoTarjeta(event)" class="p-5 space-y-4">
+      <input type="hidden" id="pagoTcTarjetaId">
+      <div class="bg-slate-50 p-3.5 rounded-2xl border border-slate-200/80 flex justify-between items-center">
+        <div>
+          <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Consumo por pagar</span>
+          <span id="pagoTcDeudaActual" class="text-lg font-black text-slate-800">S/ 0.00</span>
+        </div>
+        <button type="button" onclick="window.rellenarDeudaTotalTc()" class="text-[10px] font-bold bg-indigo-100 text-indigo-700 hover:bg-indigo-200 px-3 py-1.5 rounded-xl transition-colors">Pagar Total</button>
+      </div>
+      <div>
+        <label class="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">Monto a pagar desde Efectivo/Débito (S/)</label>
+        <input type="number" step="0.01" min="0.01" id="pagoTcMonto" class="w-full text-2xl font-extrabold text-slate-800 bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:border-indigo-500" placeholder="0.00" required>
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">Fecha de Pago</label>
+          <input type="date" id="pagoTcFecha" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs font-bold" required>
+        </div>
+        <div>
+          <label class="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">¿Quién paga?</label>
+          <select id="pagoTcResponsable" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs font-bold">
+            <option value="Jhonathan">Jhonathan</option><option value="Sindy">Sindy</option>
+          </select>
+        </div>
+      </div>
+      <p class="text-[10px] text-slate-500 leading-relaxed bg-amber-50 border border-amber-100 p-2.5 rounded-xl">
+        <i class="fa-solid fa-bolt text-amber-500 mr-1"></i>Este pago se descontará de tu <b>Saldo Efectivo</b> y liberará cupo en tu tarjeta sin duplicar tus gastos del mes.
+      </p>
+      <button type="submit" id="btnGuardarPagoTc" class="w-full bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white font-bold py-3.5 rounded-xl shadow-lg shadow-indigo-600/25 transition-all">Confirmar Pago de Tarjeta</button>
     </form>
   </div>
 </div>
