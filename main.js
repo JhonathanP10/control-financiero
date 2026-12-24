@@ -8,6 +8,7 @@ export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
 let usuarioActual = null;
 let periodo = { preset: 'mes', offset: 0, desde: null, hasta: null };
 let filtroBusquedaMovimientos = '';
+let datosCargados = false;
 let cacheDatos = { 
   gastos: [], ingresos: [], configuracion: [], metas: [], tarjetas: [],
   bcp: {tabla:'bcp_credito', data:[]}, 
@@ -55,17 +56,6 @@ async function safeQuerySupabase(queryFn) {
   } catch (e) {
     return { data: [], error: e };
   }
-}
-
-async function fetchSafe(...nombresPosibles) {
-  for (let nombre of nombresPosibles) {
-    if (!nombre) continue;
-    const res = await safeQuerySupabase(() => supabase.from(nombre).select('*').limit(5000));
-    if (!res.error && res.data.length > 0) {
-      return { tabla: nombre, data: res.data.map(normalizar) };
-    }
-  }
-  return { tabla: '', data: [] };
 }
 
 /* Lee una tabla completa por páginas (Supabase limita las filas por consulta) */
@@ -655,30 +645,54 @@ document.addEventListener('DOMContentLoaded', () => {
   verificarAutenticacion();
 });
 
+function mostrarAvisoConexion(visible) {
+  let aviso = document.getElementById('avisoConexion');
+  if (!visible) { aviso?.remove(); return; }
+  if (!aviso) {
+    aviso = document.createElement('button');
+    aviso.id = 'avisoConexion';
+    aviso.type = 'button';
+    aviso.className = 'fixed bottom-24 lg:bottom-6 left-1/2 -translate-x-1/2 z-[45] w-11/12 max-w-sm bg-rose-600 text-white text-xs font-bold rounded-2xl px-4 py-3 shadow-2xl';
+    aviso.onclick = () => window.cargarDashboard();
+    document.body.appendChild(aviso);
+  }
+  aviso.innerText = datosCargados
+    ? 'Sin conexión: las cifras pueden estar desactualizadas. Toca para reintentar.'
+    : 'No se pudieron cargar tus datos. Las cifras en cero no son reales. Toca para reintentar.';
+}
+
 /* CARGA BLINDADA */
 window.cargarDashboard = async function(silencioso = false) {
   try {
-    const [resG, resI, resC, resM, resT] = await Promise.all([
+    const resultados = await Promise.all([
       safeQuerySupabase(() => fetchTodo('gastos')),
       safeQuerySupabase(() => fetchTodo('ingresos')),
       safeQuerySupabase(() => supabase.from('configuracion').select('*').limit(5000)),
       safeQuerySupabase(() => supabase.from('metas').select('*').order('id', { ascending: true })),
-      safeQuerySupabase(() => supabase.from('tarjetas_credito').select('*').order('id', { ascending: true }))
+      safeQuerySupabase(() => supabase.from('tarjetas_credito').select('*').order('id', { ascending: true })),
+      safeQuerySupabase(() => supabase.from('bcp_credito').select('*')),
+      safeQuerySupabase(() => supabase.from('bbva_credito').select('*'))
     ]);
 
+    // Si algo falla, no se reemplazan los datos anteriores por listas vacías
+    const fallo = resultados.find(r => r.error);
+    if (fallo) throw fallo.error;
+
+    const [resG, resI, resC, resM, resT, resBcp, resBbva] = resultados;
     cacheDatos.gastos = resG.data.map(normalizar);
     cacheDatos.ingresos = resI.data.map(normalizar);
     cacheDatos.configuracion = resC.data.map(normalizar);
     cacheDatos.metas = resM.data.map(normalizar);
     cacheDatos.tarjetas = resT.data.map(normalizar);
+    cacheDatos.bcp = { tabla: 'bcp_credito', data: resBcp.data.map(normalizar) };
+    cacheDatos.bbva_credito = { tabla: 'bbva_credito', data: resBbva.data.map(normalizar) };
 
-    cacheDatos.bcp = await fetchSafe('bcp_credito', 'bcp', 'bcpcredito');
-    cacheDatos.bbva_credito = await fetchSafe('bbva_credito', 'bbvacredito', 'bbva');
-
+    datosCargados = true;
+    mostrarAvisoConexion(false);
     procesarYRenderizarDashboard();
   } catch (err) {
     console.error('Error en carga:', err);
-    if(!silencioso) toast('Error al sincronizar datos. Revisa la consola (F12).', false);
+    mostrarAvisoConexion(true);
   }
 }
 
@@ -798,12 +812,13 @@ window.exportarCSV = function() {
       const tipo = esGasto ? 'Gasto' : 'Ingreso';
       const metodo = esGasto ? (m.metodo_pago || 'Efectivo/Débito') : 'Ingreso';
       const tarjetaNombre = (esGasto && m.tarjeta_id) ? (mapaTarjetas[m.tarjeta_id] || '') : '';
-      const detalle = String(m.descripcion || m.comentario || '').replace(/,/g, ' ');
-      lineas.push(`${m.id},${tipo},${fStr},"${esc(m.categoria)}",${m.monto},"${esc(metodo)}","${esc(tarjetaNombre)}",${esc(m.responsable || 'Jhonathan')},"${detalle}"`);
+      const detalle = m.descripcion || m.comentario || '';
+      lineas.push([m.id, tipo, fStr, m.categoria, m.monto, metodo, tarjetaNombre, m.responsable || 'Jhonathan', detalle]
+        .map(v => '"' + String(v ?? '').replace(/"/g, '""') + '"').join(','));
     }
   });
 
-  const blob = new Blob([lineas.join('\n')], { type: 'text/csv;charset=utf-8;' });
+  const blob = new Blob(['\uFEFF' + lineas.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -828,6 +843,8 @@ function procesarYRenderizarDashboard() {
 
     const selGasto = document.getElementById('categoriaGasto');
     const selIng = document.getElementById('categoriaIngreso');
+    const catGastoElegida = selGasto?.value;
+    const catIngresoElegida = selIng?.value;
     if(selGasto) selGasto.innerHTML = '';
     if(selIng) selIng.innerHTML = '';
 
@@ -853,6 +870,10 @@ function procesarYRenderizarDashboard() {
     cacheDatos.configuracion.filter(c => String(c.tipo || '').toLowerCase() === 'ingreso').forEach(c => {
       const o = document.createElement('option'); o.value = c.categoria; o.textContent = c.categoria;
       if(selIng) selIng.appendChild(o);
+    });
+
+    [[selGasto, catGastoElegida], [selIng, catIngresoElegida]].forEach(([sel, previo]) => {
+      if (sel && previo && Array.from(sel.options).some(o => o.value === previo)) sel.value = previo;
     });
 
     // SALDO EFECTIVO / DÉBITO:
@@ -893,8 +914,8 @@ function procesarYRenderizarDashboard() {
         if (elMovil.previousElementSibling) elMovil.previousElementSibling.innerText = 'MI SALDO';
     }
 
-    if(document.getElementById('sbIngresos')) document.getElementById('sbIngresos').innerText = totalIngresos.toLocaleString('es-PE', { minimumFractionDigits: 2 });
-    if(document.getElementById('sbGastos')) document.getElementById('sbGastos').innerText = totalGastosEfectivo.toLocaleString('es-PE', { minimumFractionDigits: 2 });
+    if(document.getElementById('sbIngresos')) document.getElementById('sbIngresos').innerText = (statsResp[usuarioActual]?.in || 0).toLocaleString('es-PE', { minimumFractionDigits: 2 });
+    if(document.getElementById('sbGastos')) document.getElementById('sbGastos').innerText = (statsResp[usuarioActual]?.out || 0).toLocaleString('es-PE', { minimumFractionDigits: 2 });
 
     if(document.getElementById('jhoSaldo')) document.getElementById('jhoSaldo').innerText = S(statsResp['Jhonathan'].in - statsResp['Jhonathan'].out);
     if(document.getElementById('sinSaldo')) document.getElementById('sinSaldo').innerText = S(statsResp['Sindy'].in - statsResp['Sindy'].out);
@@ -1209,7 +1230,6 @@ function renderFondos() {
   }
 
   const hoyIso = iso(new Date());
-  const hoyDate = new Date();
   const configCreditos = [
       { titulo: 'BCP Crédito', clave: 'bcp', nombreCat: 'bcp crédito' },
       { titulo: 'BBVA Crédito', clave: 'bbva_credito', nombreCat: 'bbva crédito' }
@@ -1252,30 +1272,17 @@ function renderFondos() {
           return fA > fB ? 1 : -1;
       });
 
-      for (let c of cuotasPendientes) {
-          const fVenc = c.proximo_vencimiento || c.vencimiento || c.fecha || '';
-          const montoCuota = Number(c.monto || c.cuota || 0);
-
-          if (fVenc && fVenc <= hoyIso && fondoDisponible >= montoCuota && montoCuota > 0) {
-              if (tablaBd) { supabase.from(tablaBd).update({ pagado: 'Fondo' }).eq('id', c.id).then(); }
-              fondoDisponible -= montoCuota;
-              c.pagado = 'Fondo'; 
-          }
-      }
-
-      cuotasPendientes = cuotasPendientes.filter(c => c.pagado !== 'Fondo');
-
       const prox = cuotasPendientes[0];
       const montoProxVal = prox ? Number(prox.monto || prox.cuota || 0) : 0;
       const rawFecha = prox ? String(prox.proximo_vencimiento || prox.vencimiento || prox.fecha || '') : '';
       
       let badgeAlerta = '';
       if (rawFecha) {
-          const diffDias = Math.ceil((new Date(rawFecha) - hoyDate) / (1000 * 60 * 60 * 24));
+          const diffDias = Math.round((new Date(rawFecha.substring(0, 10) + 'T00:00:00') - new Date(hoyIso + 'T00:00:00')) / 86400000);
           if (diffDias < 0) {
               badgeAlerta = `<span class="text-[9px] font-bold bg-rose-100 text-rose-700 px-2 py-0.5 rounded-md animate-pulse">¡Vencido!</span>`;
           } else if (diffDias <= 3) {
-              badgeAlerta = `<span class="text-[9px] font-bold bg-amber-100 text-amber-700 px-2 py-0.5 rounded-md animate-pulse">Vence en ${diffDias}d</span>`;
+              badgeAlerta = `<span class="text-[9px] font-bold bg-amber-100 text-amber-700 px-2 py-0.5 rounded-md animate-pulse">${diffDias === 0 ? 'Vence hoy' : `Vence en ${diffDias}d`}</span>`;
           }
       }
 
@@ -1297,6 +1304,8 @@ function renderFondos() {
               <span class="font-bold text-slate-900">${S(montoProxVal)}</span>
             </div>
             <div class="w-full bg-slate-100 rounded-full h-1"><div class="${color} h-1 rounded-full transition-all" style="width:${porc}%"></div></div>
+          ${tablaBd && rawFecha.substring(0, 10) <= hoyIso && montoProxVal > 0 && fondoDisponible >= montoProxVal
+              ? `<button type="button" onclick="window.pagarCuotaConFondo('${tablaBd}', ${prox.id}, ${montoProxVal})" class="mt-2 w-full bg-emerald-600 active:scale-95 text-white text-[11px] font-bold py-2 rounded-xl">Marcar pagada con el fondo</button>` : ''}
           ` : `<div class="mt-2 text-center py-1 bg-emerald-50 rounded-lg border border-emerald-100"><p class="text-[10px] text-emerald-600 font-bold"><i class="fa-solid fa-check-circle mr-1"></i>Cuotas al día</p></div>`}
         </div>`;
   });
@@ -1304,6 +1313,14 @@ function renderFondos() {
   html += '</div>';
   contenedor.innerHTML = html;
 }
+
+window.pagarCuotaConFondo = async function(tabla, id, monto) {
+  if (!confirm(`¿Marcar la cuota de ${S(monto)} como pagada con el fondo?`)) return;
+  const { data, error } = await supabase.from(tabla).update({ pagado: 'Fondo' }).eq('id', id).select();
+  if (error || !data?.length) { toast('No se pudo marcar la cuota', false); return; }
+  toast('Cuota marcada como pagada', true);
+  cargarDashboard();
+};
 
 /* PESTAÑA CRÉDITOS: SUMA CONSOLIDADA + TARJETAS DE CRÉDITO + PRÉSTAMOS EN CUOTAS */
 window.cargarModuloCreditosDetallado = async function() {
@@ -1771,6 +1788,13 @@ window.toggleEditMovTarjeta = function() {
   }
 };
 
+function asegurarOpcion(select, valor, texto) {
+  if (valor == null || valor === '') return;
+  if (!Array.from(select.options).some(o => o.value === String(valor))) {
+    select.add(new Option(texto, valor));
+  }
+}
+
 window.editarMov = function(id, tipo) {
   const lista = tipo === 'Gasto' ? cacheDatos.gastos : cacheDatos.ingresos;
   const item = lista.find(x => x.id === id);
@@ -1792,7 +1816,11 @@ window.editarMov = function(id, tipo) {
       const selMet = getE('editMovMetodoPago');
       const selTc = getE('editMovTarjeta');
       if (selMet) selMet.value = item.metodo_pago || 'Efectivo/Débito';
-      if (selTc && item.tarjeta_id) selTc.value = item.tarjeta_id;
+      if (selTc && item.tarjeta_id) {
+        const tc = cacheDatos.tarjetas.find(t => String(t.id) === String(item.tarjeta_id));
+        asegurarOpcion(selTc, item.tarjeta_id, tc ? tc.nombre : 'Tarjeta');
+        selTc.value = item.tarjeta_id;
+      }
       window.toggleEditMovTarjeta();
     }
   }
@@ -1800,6 +1828,7 @@ window.editarMov = function(id, tipo) {
   const selCat = getE('editMovCategoria');
   if(selCat) {
       selCat.innerHTML = getE(tipo === 'Gasto' ? 'categoriaGasto' : 'categoriaIngreso').innerHTML;
+      asegurarOpcion(selCat, item.categoria, item.categoria);
       selCat.value = item.categoria;
   }
 
