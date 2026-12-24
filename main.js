@@ -68,6 +68,20 @@ async function fetchSafe(...nombresPosibles) {
   return { tabla: '', data: [] };
 }
 
+/* Lee una tabla completa por páginas (Supabase limita las filas por consulta) */
+async function fetchTodo(tabla) {
+  const filas = [];
+  while (true) {
+    const { data, error } = await supabase.from(tabla)
+      .select('*')
+      .order('id', { ascending: false })
+      .range(filas.length, filas.length + 999);
+    if (error) return { data: null, error };
+    if (!data || data.length === 0) return { data: filas, error: null };
+    filas.push(...data);
+  }
+}
+
 /* CÁLCULO CENTRALIZADO DE TARJETAS DE CRÉDITO */
 function calcularEstadoTarjetas() {
   return (cacheDatos.tarjetas || [])
@@ -497,7 +511,7 @@ function calcularRango() {
     const base = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate() + o * 7);
     const ds = (base.getDay() + 6) % 7;
     desde = new Date(base.getFullYear(), base.getMonth(), base.getDate() - ds);
-    hasta = new Date(desde.getFullYear(), base.getMonth(), desde.getDate() + 6);
+    hasta = new Date(desde.getFullYear(), desde.getMonth(), desde.getDate() + 6);
     etiqueta = dm(desde) + ' – ' + dm(hasta);
   } else if (periodo.preset === 'mes') {
     desde = new Date(hoy.getFullYear(), hoy.getMonth() + o, 1);
@@ -645,8 +659,8 @@ document.addEventListener('DOMContentLoaded', () => {
 window.cargarDashboard = async function(silencioso = false) {
   try {
     const [resG, resI, resC, resM, resT] = await Promise.all([
-      safeQuerySupabase(() => supabase.from('gastos').select('*').limit(50000).order('id', { ascending: false })),
-      safeQuerySupabase(() => supabase.from('ingresos').select('*').limit(50000).order('id', { ascending: false })),
+      safeQuerySupabase(() => fetchTodo('gastos')),
+      safeQuerySupabase(() => fetchTodo('ingresos')),
       safeQuerySupabase(() => supabase.from('configuracion').select('*').limit(5000)),
       safeQuerySupabase(() => supabase.from('metas').select('*').order('id', { ascending: true })),
       safeQuerySupabase(() => supabase.from('tarjetas_credito').select('*').order('id', { ascending: true }))
