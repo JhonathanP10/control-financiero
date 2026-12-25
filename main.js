@@ -348,6 +348,23 @@ window.cambiarClaveWeb = async function(e) {
   }
 }
 
+/* Menú "Más" del celular: se abre desde abajo */
+window.abrirMenuMas = function() {
+  const d = document.createElement('dialog');
+  d.className = 'w-full max-w-none mb-0 mx-0 rounded-t-3xl p-4 pb-8 shadow-2xl backdrop:bg-slate-900/50';
+  const opcion = (vista, icono, texto) => `<button type="button" data-ir="${vista}" class="w-full flex items-center gap-4 px-3 py-4 text-sm font-bold text-slate-700 border-b border-slate-100"><i class="fa-solid ${icono} w-6 text-center text-lg text-sky-500"></i>${texto}</button>`;
+  d.innerHTML = opcion('metas', 'fa-bullseye', 'Metas de ahorro') + opcion('config', 'fa-sliders', 'Ajustes')
+    + '<button type="button" data-cerrar class="w-full mt-3 py-3 rounded-xl bg-slate-100 text-sm font-bold text-slate-600">Cerrar</button>';
+  d.onclick = e => {
+    const boton = e.target.closest('button');
+    if (boton?.dataset.ir) window.mostrarVista(boton.dataset.ir);
+    if (boton || e.target === d) d.close();
+  };
+  d.onclose = () => d.remove();
+  document.body.appendChild(d);
+  d.showModal();
+};
+
 window.mostrarVista = function(vista) {
   const mapa = { dash: 'viewDash', registro: 'viewRegistro', creditos: 'viewDeudas', config: 'viewConfig', metas: 'viewMetas', pagos: 'viewPagos' };
   Object.keys(mapa).forEach(v => {
@@ -358,6 +375,7 @@ window.mostrarVista = function(vista) {
     const activo = b.dataset.vista === vista || (vista === 'creditos' && b.dataset.vista === 'deudas');
     b.classList.toggle('activo', activo);
   });
+  document.getElementById('btnMas')?.classList.toggle('activo', vista === 'metas' || vista === 'config');
   const titulos = { dash: 'Panel General', registro: 'Nuevo Registro', creditos: 'Créditos y Tarjetas', config: 'Ajustes', metas: 'Metas de Ahorro', pagos: 'Por Pagar' };
   const titMovil = document.getElementById('tituloVistaMovil');
   if(titMovil) titMovil.innerText = titulos[vista];
@@ -2496,7 +2514,7 @@ function inicializarModuloMetas() {
   navItems.forEach(item => navContainers.add(item.parentNode));
 
   navContainers.forEach(navContainer => {
-      if (!navContainer.querySelector('.nav-item[data-vista="metas"]')) {
+      if (navContainer.id !== 'navMovil' && !navContainer.querySelector('.nav-item[data-vista="metas"]')) {
           const templateBtn = navContainer.querySelector('.nav-item');
           if (!templateBtn) return;
           
