@@ -68,9 +68,9 @@
   </aside>
 
   <!-- CONTENIDO PRINCIPAL -->
-  <main class="flex-1 lg:ml-64 pb-24 lg:pb-10 w-full animate-fade-in">
+  <main class="flex-1 lg:ml-64 pb-[var(--nav-h,5rem)] lg:pb-10 w-full animate-fade-in">
     <!-- HEADER MÓVIL OPTIMIZADO -->
-    <header class="lg:hidden sticky top-0 z-30 bg-white/80 backdrop-blur-xl border-b border-slate-200/80 px-5 py-3.5 flex items-center justify-between shadow-sm pt-[env(safe-area-inset-top)]">
+    <header class="lg:hidden sticky top-0 z-30 bg-white border-b border-slate-200/80 px-5 pb-3.5 flex items-center justify-between shadow-sm pt-[calc(env(safe-area-inset-top)+0.875rem)]">
       <div class="flex items-center gap-2.5">
         <div class="w-8 h-8 bg-sky-500 text-white rounded-xl flex items-center justify-center shadow-md shadow-sky-500/20">
           <i class="fa-solid fa-wallet text-sm"></i>
@@ -194,7 +194,7 @@
               <h3 class="text-sm font-bold text-slate-800">Movimientos Recientes</h3>
               <button onclick="mostrarVista('registro')" class="w-7 h-7 bg-slate-900 text-white rounded-full flex items-center justify-center text-xs active:scale-90 transition-transform"><i class="fa-solid fa-plus"></i></button>
             </div>
-            <div id="panelMovimientos" class="max-h-[28rem] overflow-y-auto scroll-fino pr-1"></div>
+            <div id="panelMovimientos" class="max-h-[28rem] overflow-y-auto overflow-x-hidden scroll-fino pr-1"></div>
           </div>
         </div>
       </div>
@@ -350,16 +350,16 @@
 
 <!-- NAVEGACIÓN INFERIOR MÓVIL OPTIMIZADA -->
 <nav class="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-xl border-t border-slate-200/80 flex justify-around pb-[env(safe-area-inset-bottom)]" id="navMovil">
-  <button data-vista="dash" class="nav-item activo flex-1 py-3.5 text-[10px] font-bold text-slate-400 flex flex-col items-center gap-1.5 transition-colors">
+  <button data-vista="dash" class="nav-item activo flex-1 py-2.5 text-[10px] font-bold text-slate-400 flex flex-col items-center gap-1.5 transition-colors">
     <i class="fa-solid fa-chart-pie text-lg"></i> <span>Panel</span>
   </button>
-  <button data-vista="registro" class="nav-item flex-1 py-3.5 text-[10px] font-bold text-slate-400 flex flex-col items-center gap-1.5 transition-colors">
+  <button data-vista="registro" class="nav-item flex-1 py-2.5 text-[10px] font-bold text-slate-400 flex flex-col items-center gap-1.5 transition-colors">
     <i class="fa-solid fa-circle-plus text-lg"></i> <span>Registrar</span>
   </button>
-  <button data-vista="deudas" class="nav-item flex-1 py-3.5 text-[10px] font-bold text-slate-400 flex flex-col items-center gap-1.5 transition-colors">
+  <button data-vista="deudas" class="nav-item flex-1 py-2.5 text-[10px] font-bold text-slate-400 flex flex-col items-center gap-1.5 transition-colors">
     <i class="fa-solid fa-credit-card text-lg"></i> <span>Créditos</span>
   </button>
-  <button data-vista="config" class="nav-item flex-1 py-3.5 text-[10px] font-bold text-slate-400 flex flex-col items-center gap-1.5 transition-colors">
+  <button data-vista="config" class="nav-item flex-1 py-2.5 text-[10px] font-bold text-slate-400 flex flex-col items-center gap-1.5 transition-colors">
     <i class="fa-solid fa-sliders text-lg"></i> <span>Ajustes</span>
   </button>
 </nav>
