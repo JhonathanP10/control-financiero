@@ -1245,7 +1245,7 @@ function renderPorPagar(saldo) {
   calcularEstadoTarjetas().forEach(t => {
     const corte = Number(t.dia_corte), pago = Number(t.dia_pago);
     if (!corte || !pago) {
-      if (t.consumido > 0) items.push({ nombre: t.nombre, fecha: '', monto: t.consumido, fondo: 0 });
+      if (t.consumido > 0) items.push({ nombre: t.nombre, fecha: '', monto: t.consumido, fondo: 0, tarjeta: t.id });
       return;
     }
     let ult = fechaDia(hoy.getFullYear(), hoy.getMonth(), corte);
@@ -1256,7 +1256,7 @@ function renderPorPagar(saldo) {
       .filter(m => m.tipo_tc === 'compra' && String(m.fecha).substring(0, 10) > iso(ult))
       .reduce((a, m) => a + (Number(m.monto) || 0), 0);
     const monto = t.consumoInicial + t.comprasTc - despues - t.pagosTc;
-    if (monto > 0.005) items.push({ nombre: t.nombre, fecha: iso(vence), monto, fondo: 0 });
+    if (monto > 0.005) items.push({ nombre: t.nombre, fecha: iso(vence), monto, fondo: 0, tarjeta: t.id });
   });
 
   [['bcp', 'BCP Crédito'], ['bbva_credito', 'BBVA Crédito']].forEach(([clave, nombre]) => {
@@ -1275,7 +1275,7 @@ function renderPorPagar(saldo) {
       .forEach(({ c, fecha }) => {
         const cubierto = Math.max(0, Math.min(fondo, valor(c)));
         fondo -= cubierto;
-        items.push({ nombre, fecha, monto: valor(c), fondo: cubierto });
+        items.push({ nombre, fecha, monto: valor(c), fondo: cubierto, tabla: cacheDatos[clave].tabla, cuota: c.id });
       });
   });
 
@@ -1302,7 +1302,9 @@ function renderPorPagar(saldo) {
       <div><p class="text-xs font-bold text-slate-800">${esc(i.nombre)}</p>
       <p class="text-[10px] ${atrasado ? 'text-rose-600 font-bold' : 'text-slate-400'}">${cuando}${i.fondo > 0 ? ` · fondo cubre ${S(i.fondo)}` : ''}</p></div>
       <div class="text-right whitespace-nowrap"><p class="text-xs font-bold text-slate-800">${S(i.monto)}</p>
-      ${i.fijo ? `<button type="button" onclick="window.pagarGastoFijo(${i.fijo}, '${i.periodo}')" class="mt-1 text-[10px] font-bold text-white bg-emerald-600 rounded-lg px-3 py-1">Pagar</button>` : ''}</div></div>`;
+      ${i.fijo ? `<button type="button" onclick="window.pagarGastoFijo(${i.fijo}, '${i.periodo}')" class="mt-1 text-[10px] font-bold text-white bg-emerald-600 rounded-lg px-3 py-1">Pagar</button>` : ''}
+      ${i.tarjeta ? `<button type="button" onclick="window.pagarTarjetaPendiente(${Number(i.tarjeta)}, ${i.monto.toFixed(2)})" class="mt-1 text-[10px] font-bold text-white bg-emerald-600 rounded-lg px-3 py-1">Pagar</button>` : ''}
+      ${i.cuota ? `<button type="button" onclick="window.pagarCuotaPendiente('${i.tabla}', ${Number(i.cuota)}, '${i.nombre}', ${i.monto}, ${i.fondo})" class="mt-1 text-[10px] font-bold text-white bg-emerald-600 rounded-lg px-3 py-1">Pagar</button>` : ''}</div></div>`;
   }).join('');
 
   panel.innerHTML = `<h3 class="text-sm font-bold text-slate-800 mb-1">Por pagar · próximos 30 días</h3>
@@ -1310,6 +1312,46 @@ function renderPorPagar(saldo) {
     <div class="flex justify-between text-xs mt-3 text-slate-500"><span>Falta cubrir con el saldo</span><b>${S(falta)}</b></div>
     <div class="flex justify-between text-sm mt-1 font-bold ${libre < 0 ? 'text-rose-600' : 'text-emerald-600'}"><span>${libre < 0 ? 'Te faltaría' : 'Queda libre'}</span><span>${S(Math.abs(libre))}</span></div>`;
 }
+
+window.pagarTarjetaPendiente = async function(id, sugerido) {
+  const t = cacheDatos.tarjetas.find(x => Number(x.id) === id);
+  if (!t) return;
+  const monto = await confirmar(`Pagar ${t.nombre}`, 'Se registrará un pago de hoy. Ajusta el monto según tu estado de cuenta.', 'Registrar pago', false, sugerido);
+  if (monto === null) return;
+  if (!(monto > 0)) { toast('Ingresa un monto válido', false); return; }
+  const { error } = await supabase.from('gastos').insert([{
+    fecha: iso(new Date()), categoria: t.nombre, monto, descripcion: `Abono / Pago a ${t.nombre}`,
+    responsable: usuarioActual, metodo_pago: 'Pago Tarjeta', tarjeta_id: t.id
+  }]);
+  toast(error ? 'No se pudo registrar' : 'Pago registrado', !error);
+  cargarDashboard();
+};
+
+/* Paga una cuota: lo que no cubre el fondo sale del saldo */
+window.pagarCuotaPendiente = async function(tabla, id, nombre, monto, fondo) {
+  const resto = Math.round((monto - fondo) * 100) / 100;
+  const detalle = resto > 0
+    ? `Se registrará un gasto de ${S(resto)}${fondo > 0 ? ` y el fondo cubrirá ${S(fondo)}` : ''}.`
+    : 'El fondo cubre toda la cuota.';
+  if (!await confirmar(`Pagar ${nombre}`, detalle, 'Pagar')) return;
+
+  const actual = await supabase.from(tabla).select('pagado').eq('id', id);
+  if (actual.error || !actual.data?.length) { toast('No se pudo verificar la cuota', false); return; }
+  if (['fondo', 'pagado', 'si', 'sí', 'true', '1'].includes(String(actual.data[0].pagado || '').toLowerCase().trim())) {
+    toast('Esa cuota ya estaba pagada', false); cargarDashboard(); return;
+  }
+  if (resto > 0) {
+    const { error } = await supabase.from('gastos').insert([{
+      fecha: iso(new Date()), categoria: nombre, monto: resto, descripcion: 'Pago de cuota',
+      responsable: usuarioActual, metodo_pago: 'Efectivo/Débito'
+    }]);
+    if (error) { toast('No se pudo registrar el pago', false); return; }
+  }
+  // La cuota consume del fondo, donde acaba de entrar el gasto
+  const { data, error } = await supabase.from(tabla).update({ pagado: 'Fondo' }).eq('id', id).select();
+  toast(error || !data?.length ? 'El dinero quedó en el fondo; vuelve a pulsar Pagar' : 'Cuota pagada', !error && !!data?.length);
+  cargarDashboard();
+};
 
 window.pagarGastoFijo = async function(id, periodo) {
   const f = cacheDatos.fijos.find(x => x.id === id);
@@ -1879,7 +1921,7 @@ window.enviarGasto = async function(e) {
       fecha: document.getElementById('fechaGasto')?.value || iso(new Date()),
       categoria: document.getElementById('categoriaGasto')?.value || 'Gasto',
       monto: monto,
-      responsable: document.getElementById('responsableGasto')?.value || usuarioActual || 'Jhonathan',
+      responsable: usuarioActual || 'Jhonathan',
       descripcion: document.getElementById('descripcionGasto')?.value || '',
       metodo_pago: metodoPago,
       tarjeta_id: metodoPago === 'Tarjeta de Crédito' ? Number(tarjetaIdVal) : null
@@ -1949,7 +1991,7 @@ window.enviarPagoTarjeta = async function(e) {
       fecha: document.getElementById('pagoTcFecha').value || iso(new Date()),
       categoria: nombreTarjeta,
       monto: monto,
-      responsable: document.getElementById('pagoTcResponsable').value || usuarioActual || 'Jhonathan',
+      responsable: usuarioActual || 'Jhonathan',
       descripcion: `Abono / Pago a ${nombreTarjeta}`,
       metodo_pago: 'Pago Tarjeta',
       tarjeta_id: tarjetaId
