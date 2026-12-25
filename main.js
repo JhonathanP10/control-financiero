@@ -2023,7 +2023,7 @@ window.enviarIngreso = async function(e) {
       fecha: document.getElementById('fechaIngreso')?.value || iso(new Date()),
       categoria: document.getElementById('categoriaIngreso')?.value || 'Ingreso',
       monto: monto,
-      responsable: document.getElementById('responsableIngreso')?.value || usuarioActual || 'Jhonathan',
+      responsable: usuarioActual || 'Jhonathan',
       comentario: document.getElementById('comentarioIngreso')?.value || ''
     };
 
