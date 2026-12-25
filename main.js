@@ -678,14 +678,16 @@ window.cargarDashboard = async function(silencioso = false) {
       safeQuerySupabase(() => supabase.from('metas').select('*').order('id', { ascending: true })),
       safeQuerySupabase(() => supabase.from('tarjetas_credito').select('*').order('id', { ascending: true })),
       safeQuerySupabase(() => supabase.from('bcp_credito').select('*')),
-      safeQuerySupabase(() => supabase.from('bbva_credito').select('*'))
+      safeQuerySupabase(() => supabase.from('bbva_credito').select('*')),
+      safeQuerySupabase(() => supabase.from('gastos_fijos').select('*').order('desde'))
     ]);
 
     // Si algo falla, no se reemplazan los datos anteriores por listas vacías
     const fallo = resultados.find(r => r.error);
     if (fallo) throw fallo.error;
 
-    const [resG, resI, resC, resM, resT, resBcp, resBbva] = resultados;
+    const [resG, resI, resC, resM, resT, resBcp, resBbva, resFijos] = resultados;
+    cacheDatos.fijos = resFijos.data;
     cacheDatos.gastos = resG.data.map(normalizar);
     cacheDatos.ingresos = resI.data.map(normalizar);
     cacheDatos.configuracion = resC.data.map(normalizar);
@@ -1207,6 +1209,7 @@ function procesarYRenderizarDashboard() {
     renderConfiguracion();
     renderFondos();
     renderPorPagar(saldoHist);
+    renderGastosFijos();
     if(window.renderMetasAhorro) window.renderMetasAhorro();
 
     // Si el usuario tiene abierta la pestaña de Créditos, actualizarla al instante
@@ -1276,6 +1279,17 @@ function renderPorPagar(saldo) {
       });
   });
 
+  (cacheDatos.fijos || []).forEach(f => {
+    const [a, m, d] = f.desde.split('-').map(Number);
+    for (let n = 0; ; n++) {
+      const fecha = iso(fechaDia(a, m - 1 + n, d));
+      if (fecha > limite) break;
+      const periodo = fecha.substring(0, 7);
+      const pagado = cacheDatos.gastos.some(g => g.gasto_fijo_id === f.id && g.periodo === periodo);
+      if (!pagado) items.push({ nombre: f.nombre, fecha, monto: Number(f.monto), fondo: 0, fijo: f.id, periodo });
+    }
+  });
+
   items.sort((a, b) => (a.fecha || '9999').localeCompare(b.fecha || '9999'));
   const falta = items.reduce((a, i) => a + i.monto - i.fondo, 0);
   const libre = saldo - falta;
@@ -1287,7 +1301,8 @@ function renderPorPagar(saldo) {
     return `<div class="flex justify-between gap-3 py-2 border-b border-slate-100">
       <div><p class="text-xs font-bold text-slate-800">${esc(i.nombre)}</p>
       <p class="text-[10px] ${atrasado ? 'text-rose-600 font-bold' : 'text-slate-400'}">${cuando}${i.fondo > 0 ? ` · fondo cubre ${S(i.fondo)}` : ''}</p></div>
-      <p class="text-xs font-bold text-slate-800 whitespace-nowrap">${S(i.monto)}</p></div>`;
+      <div class="text-right whitespace-nowrap"><p class="text-xs font-bold text-slate-800">${S(i.monto)}</p>
+      ${i.fijo ? `<button type="button" onclick="window.pagarGastoFijo(${i.fijo}, '${i.periodo}')" class="mt-1 text-[10px] font-bold text-white bg-emerald-600 rounded-lg px-3 py-1">Pagar</button>` : ''}</div></div>`;
   }).join('');
 
   panel.innerHTML = `<h3 class="text-sm font-bold text-slate-800 mb-1">Por pagar · próximos 30 días</h3>
@@ -1295,6 +1310,75 @@ function renderPorPagar(saldo) {
     <div class="flex justify-between text-xs mt-3 text-slate-500"><span>Falta cubrir con el saldo</span><b>${S(falta)}</b></div>
     <div class="flex justify-between text-sm mt-1 font-bold ${libre < 0 ? 'text-rose-600' : 'text-emerald-600'}"><span>${libre < 0 ? 'Te faltaría' : 'Queda libre'}</span><span>${S(Math.abs(libre))}</span></div>`;
 }
+
+window.pagarGastoFijo = async function(id, periodo) {
+  const f = cacheDatos.fijos.find(x => x.id === id);
+  if (!f) return;
+  const monto = await confirmar(`Pagar ${f.nombre}`, 'Se registrará como gasto de hoy, en efectivo o débito. Puedes ajustar el monto.', 'Registrar pago', false, f.monto);
+  if (monto === null) return;
+  if (!(monto > 0)) { toast('Ingresa un monto válido', false); return; }
+  const { error } = await supabase.from('gastos').insert([{
+    fecha: iso(new Date()), categoria: f.categoria, monto, descripcion: f.nombre,
+    responsable: usuarioActual, metodo_pago: 'Efectivo/Débito', gasto_fijo_id: f.id, periodo
+  }]);
+  if (error) toast(error.code === '23505' ? 'Ese pago ya estaba registrado' : 'No se pudo registrar', false);
+  else toast('Pago registrado', true);
+  cargarDashboard();
+};
+
+/* Administración de gastos fijos en Ajustes */
+function renderGastosFijos() {
+  const vista = document.getElementById('viewConfig');
+  if (!vista) return;
+  let caja = document.getElementById('cajaFijos');
+  if (!caja) {
+    caja = document.createElement('div');
+    caja.id = 'cajaFijos';
+    caja.className = 'bg-white rounded-3xl border border-slate-200/80 shadow-sm p-4 mt-4';
+    const campo = 'border border-slate-200 rounded-xl px-3 py-2.5 text-sm w-full bg-white';
+    caja.innerHTML = `<h3 class="text-sm font-bold text-slate-800 mb-3">Gastos fijos mensuales</h3>
+      <form id="formFijo" class="grid grid-cols-2 gap-2">
+        <input name="nombre" required placeholder="Nombre (ej. Internet)" class="${campo} col-span-2">
+        <select name="categoria" required class="${campo}"></select>
+        <input name="monto" type="number" step="0.01" min="0.01" required placeholder="Monto S/" class="${campo}">
+        <label class="col-span-2 text-xs text-slate-500">Próximo pago<input name="desde" type="date" required class="${campo} mt-1"></label>
+        <button class="col-span-2 bg-slate-900 text-white text-sm font-bold py-3 rounded-xl">Agregar gasto fijo</button>
+      </form>
+      <div id="listaFijos" class="mt-3"></div>`;
+    vista.appendChild(caja);
+    caja.querySelector('form').onsubmit = async e => {
+      e.preventDefault();
+      const form = e.target, boton = form.querySelector('button');
+      boton.disabled = true;
+      const { error } = await supabase.from('gastos_fijos').insert([Object.fromEntries(new FormData(form))]);
+      boton.disabled = false;
+      if (error) { toast('No se pudo guardar', false); return; }
+      form.reset();
+      toast('Gasto fijo agregado', true);
+      cargarDashboard();
+    };
+  }
+
+  const sel = caja.querySelector('select'), elegida = sel.value;
+  const categorias = cacheDatos.configuracion.filter(c => c.tipo === 'Gasto').map(c => c.categoria);
+  sel.innerHTML = '';
+  categorias.forEach(c => sel.add(new Option(c, c)));
+  if (categorias.includes(elegida)) sel.value = elegida;
+
+  caja.querySelector('#listaFijos').innerHTML = (cacheDatos.fijos || []).map(f => `
+    <div class="flex justify-between items-center gap-3 py-2 border-t border-slate-100">
+      <div><p class="text-xs font-bold text-slate-800">${esc(f.nombre)} · ${S(f.monto)}</p>
+      <p class="text-[10px] text-slate-400">${esc(f.categoria)} · día ${Number(f.desde.slice(8, 10))} de cada mes</p></div>
+      <button type="button" onclick="window.eliminarGastoFijo(${Number(f.id)})" class="text-[10px] font-bold text-rose-600">Quitar</button>
+    </div>`).join('');
+}
+
+window.eliminarGastoFijo = async function(id) {
+  if (!await confirmar('Quitar gasto fijo', 'Los pagos ya registrados se conservan.', 'Quitar', true)) return;
+  const { error } = await supabase.from('gastos_fijos').delete().eq('id', id);
+  if (error) toast('No se pudo quitar', false);
+  cargarDashboard();
+};
 
 function renderFondos() {
   const dashView = document.getElementById('viewDash');
@@ -1399,13 +1483,14 @@ function renderFondos() {
 }
 
 /* Ventana de confirmación con el diseño de la app */
-function confirmar(titulo, mensaje, textoAceptar, peligro = false) {
+function confirmar(titulo, mensaje, textoAceptar, peligro = false, monto = null) {
   return new Promise(resolve => {
     const d = document.createElement('dialog');
     d.className = 'm-auto w-[88%] max-w-sm rounded-3xl p-5 shadow-2xl backdrop:bg-slate-900/60';
     d.innerHTML = `
       <h3 class="text-base font-bold text-slate-900"></h3>
       <p class="text-sm text-slate-500 mt-2"></p>
+      <input type="number" step="0.01" min="0.01" class="hidden w-full mt-3 border border-slate-200 rounded-xl px-3 py-2.5 text-base font-bold">
       <form method="dialog" class="grid grid-cols-2 gap-3 mt-5">
         <button value="no" class="py-3 rounded-xl bg-slate-100 text-slate-600 text-sm font-bold">Cancelar</button>
         <button value="si" class="py-3 rounded-xl text-white text-sm font-bold ${peligro ? 'bg-rose-600' : 'bg-emerald-600'}"></button>
@@ -1413,7 +1498,13 @@ function confirmar(titulo, mensaje, textoAceptar, peligro = false) {
     d.querySelector('h3').textContent = titulo;
     d.querySelector('p').textContent = mensaje;
     d.querySelector('[value="si"]').textContent = textoAceptar;
-    d.onclose = () => { d.remove(); resolve(d.returnValue === 'si'); };
+    const campo = d.querySelector('input');
+    if (monto !== null) { campo.value = monto; campo.classList.remove('hidden'); }
+    d.onclose = () => {
+      d.remove();
+      const si = d.returnValue === 'si';
+      resolve(monto === null ? si : si ? Number(campo.value) : null);
+    };
     document.body.appendChild(d);
     d.showModal();
   });
