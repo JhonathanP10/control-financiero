@@ -355,7 +355,7 @@ window.abrirMenuMas = function() {
   const d = document.createElement('dialog');
   d.className = 'w-full max-w-none mb-0 mx-0 rounded-t-3xl p-4 pb-8 shadow-2xl backdrop:bg-slate-900/50';
   const opcion = (vista, icono, texto) => `<button type="button" data-ir="${vista}" class="w-full flex items-center gap-4 px-3 py-4 text-sm font-bold text-slate-700 border-b border-slate-100"><i class="fa-solid ${icono} w-6 text-center text-lg text-sky-500"></i>${texto}</button>`;
-  d.innerHTML = opcion('metas', 'fa-bullseye', 'Metas de ahorro') + opcion('config', 'fa-sliders', 'Ajustes')
+  d.innerHTML = opcion('analisis', 'fa-chart-column', 'Análisis') + opcion('metas', 'fa-bullseye', 'Metas de ahorro') + opcion('config', 'fa-sliders', 'Ajustes')
     + '<button type="button" data-cerrar class="w-full mt-3 py-3 rounded-xl bg-slate-100 text-sm font-bold text-slate-600">Cerrar</button>';
   d.onclick = e => {
     const boton = e.target.closest('button');
@@ -368,7 +368,7 @@ window.abrirMenuMas = function() {
 };
 
 window.mostrarVista = function(vista) {
-  const mapa = { dash: 'viewDash', registro: 'viewRegistro', creditos: 'viewDeudas', config: 'viewConfig', metas: 'viewMetas', pagos: 'viewPagos' };
+  const mapa = { dash: 'viewDash', registro: 'viewRegistro', creditos: 'viewDeudas', config: 'viewConfig', metas: 'viewMetas', pagos: 'viewPagos', analisis: 'viewAnalisis' };
   Object.keys(mapa).forEach(v => {
     const el = document.getElementById(mapa[v]);
     if(el) el.classList.toggle('hidden', v !== vista);
@@ -377,8 +377,8 @@ window.mostrarVista = function(vista) {
     const activo = b.dataset.vista === vista || (vista === 'creditos' && b.dataset.vista === 'deudas');
     b.classList.toggle('activo', activo);
   });
-  document.getElementById('btnMas')?.classList.toggle('activo', vista === 'metas' || vista === 'config');
-  const titulos = { dash: 'Panel General', registro: 'Nuevo Registro', creditos: 'Créditos y Tarjetas', config: 'Ajustes', metas: 'Metas de Ahorro', pagos: 'Por Pagar' };
+  document.getElementById('btnMas')?.classList.toggle('activo', vista === 'metas' || vista === 'config' || vista === 'analisis');
+  const titulos = { dash: 'Panel General', registro: 'Nuevo Registro', creditos: 'Créditos y Tarjetas', config: 'Ajustes', metas: 'Metas de Ahorro', pagos: 'Por Pagar', analisis: 'Análisis' };
   const titMovil = document.getElementById('tituloVistaMovil');
   if(titMovil) titMovil.innerText = titulos[vista];
   
@@ -1286,6 +1286,7 @@ function procesarYRenderizarDashboard() {
     renderFondos();
     renderPorPagar(saldoHist);
     renderGastosFijos();
+    renderAnalisis();
     if(window.renderMetasAhorro) window.renderMetasAhorro();
 
     // Si el usuario tiene abierta la pestaña de Créditos, actualizarla al instante
@@ -1387,6 +1388,85 @@ function renderPorPagar(saldo) {
     ${filas || '<p class="text-xs text-slate-400 py-2">No hay pagos pendientes.</p>'}
     <div class="flex justify-between text-xs mt-3 text-slate-500"><span>Falta cubrir con el saldo</span><b>${S(falta)}</b></div>
     <div class="flex justify-between text-sm mt-1 font-bold ${libre < 0 ? 'text-rose-600' : 'text-emerald-600'}"><span>${libre < 0 ? 'Te faltaría' : 'Queda libre'}</span><span>${S(Math.abs(libre))}</span></div>`;
+}
+
+/* Comparación de 6 meses y analista automático (reglas sobre tus datos) */
+let analisisPersona = '';
+function renderAnalisis() {
+  const vista = document.getElementById('viewAnalisis');
+  if (!vista) return;
+  const hoy = new Date();
+  const deQuien = x => !analisisPersona || x.responsable === analisisPersona;
+  // Los pagos de tarjeta se excluyen: la compra ya se contó
+  const gastos = cacheDatos.gastos.filter(g => deQuien(g) && String(g.metodo_pago || '').toLowerCase() !== 'pago tarjeta');
+  const ingresos = cacheDatos.ingresos.filter(deQuien);
+  const total = l => l.reduce((a, x) => a + (Number(x.monto) || 0), 0);
+  const delMes = (l, mes) => l.filter(x => String(x.fecha || '').startsWith(mes));
+
+  const meses = [5, 4, 3, 2, 1, 0].map(n => {
+    const f = new Date(hoy.getFullYear(), hoy.getMonth() - n, 1);
+    const clave = iso(f).substring(0, 7);
+    return { clave, nombre: f.toLocaleDateString('es-PE', { month: 'short' }), in: total(delMes(ingresos, clave)), out: total(delMes(gastos, clave)) };
+  });
+  const actual = meses[5], previo = meses[4];
+  const tope = Math.max(1, ...meses.flatMap(m => [m.in, m.out]));
+
+  // Comparación justa: mes anterior solo hasta el mismo día (completo si hoy es fin de mes)
+  const esFinDeMes = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate() + 1).getDate() === 1;
+  const hastaDia = l => l.filter(x => esFinDeMes || Number(String(x.fecha).substring(8, 10)) <= hoy.getDate());
+  const porCategoria = lista => lista.reduce((o, g) => { o[g.categoria] = (o[g.categoria] || 0) + (Number(g.monto) || 0); return o; }, {});
+  const ahora = porCategoria(delMes(gastos, actual.clave));
+  const antes = porCategoria(hastaDia(delMes(gastos, previo.clave)));
+  const cambios = [...new Set([...Object.keys(ahora), ...Object.keys(antes)])]
+    .map(c => ({ c, ahora: ahora[c] || 0, antes: antes[c] || 0, dif: (ahora[c] || 0) - (antes[c] || 0) }))
+    .filter(x => Math.abs(x.dif) >= 1)
+    .sort((a, b) => Math.abs(b.dif) - Math.abs(a.dif));
+
+  const notas = [];
+  const balance = actual.in - actual.out;
+  if (!actual.in && !actual.out) notas.push('Aún no hay movimientos este mes.');
+  else if (balance < 0) notas.push(`⚠️ Este mes se gastó ${S(-balance)} más de lo que ingresó.`);
+  else notas.push(`✅ Este mes quedan ${S(balance)} de margen (${actual.in ? Math.round(balance / actual.in * 100) : 0}% de los ingresos).`);
+  const totalAntes = total(hastaDia(delMes(gastos, previo.clave)));
+  if (totalAntes > 0) {
+    const pct = Math.round((actual.out - totalAntes) / totalAntes * 100);
+    notas.push(pct === 0 ? 'El gasto va igual que el mes anterior.' : `El gasto va ${Math.abs(pct)}% ${pct > 0 ? 'por encima' : 'por debajo'} del mes anterior a estas fechas.`);
+  }
+  const mayor = Object.entries(ahora).sort((a, b) => b[1] - a[1])[0];
+  if (mayor && actual.out) notas.push(`La categoría más grande es ${mayor[0]}: ${S(mayor[1])} (${Math.round(mayor[1] / actual.out * 100)}% del gasto).`);
+  const subida = cambios.filter(x => x.dif > 0).sort((a, b) => b.dif - a.dif)[0];
+  if (subida && totalAntes > 0) notas.push(`Lo que más subió es ${subida.c}: ${S(subida.dif)} más.`);
+  // Los presupuestos son del hogar, por eso solo se evalúan con "Ambos"
+  if (!analisisPersona) {
+    const excedidas = cacheDatos.configuracion
+      .filter(c => c.tipo === 'Gasto' && Number(c.presupuesto) > 0 && (ahora[c.categoria] || 0) > Number(c.presupuesto))
+      .map(c => `${c.categoria} (+${S(ahora[c.categoria] - Number(c.presupuesto))})`);
+    if (excedidas.length) notas.push(`Presupuestos superados: ${excedidas.join(', ')}.`);
+  }
+  const conDatos = meses.slice(0, 5).filter(m => m.out > 0);
+  if (conDatos.length) notas.push(`Promedio de gasto en meses anteriores con registros: ${S(total(conDatos.map(m => ({ monto: m.out }))) / conDatos.length)}.`);
+
+  const tarjeta = (titulo, cuerpo) => `<div class="bg-white rounded-3xl border border-slate-200/80 shadow-sm p-4 mb-4"><h3 class="text-sm font-bold text-slate-800 mb-3">${titulo}</h3>${cuerpo}</div>`;
+  const barra = (valor, color) => `<div class="w-3 rounded-t ${color}" style="height:${Math.round(valor / tope * 100)}%"></div>`;
+
+  vista.innerHTML = `
+    <select id="analisisPersona" class="w-full mb-4 bg-white border border-slate-200 rounded-xl px-3 py-2.5 text-sm font-bold">
+      <option value="">Ambos</option><option>Jhonathan</option><option>Sindy</option></select>`
+    + tarjeta('🧠 Analista', notas.map(n => `<p class="text-xs text-slate-600 py-1.5 border-b border-slate-100 last:border-0">${esc(n)}</p>`).join(''))
+    + tarjeta('Últimos 6 meses', `<div class="flex justify-between gap-1">${meses.map(m => `
+        <div class="flex-1 text-center"><div class="h-32 flex items-end justify-center gap-1">${barra(m.in, 'bg-emerald-500')}${barra(m.out, 'bg-rose-500')}</div>
+        <p class="text-[10px] font-bold text-slate-500 mt-1">${m.nombre}</p></div>`).join('')}</div>
+      <p class="text-[10px] text-slate-400 mt-2"><span class="text-emerald-600">■</span> Ingresos <span class="text-rose-600 ml-2">■</span> Gastos</p>
+      ${meses.slice().reverse().filter(m => m.in || m.out).map(m => `<div class="flex justify-between text-[11px] py-1 border-t border-slate-100"><span class="font-bold text-slate-600">${m.nombre}</span><span class="text-emerald-600">${S(m.in)}</span><span class="text-rose-600">${S(m.out)}</span></div>`).join('')}`)
+    + tarjeta('Qué subió y qué bajó', cambios.slice(0, 8).map(x => `
+        <div class="flex justify-between gap-3 py-2 border-b border-slate-100 last:border-0">
+          <div><p class="text-xs font-bold text-slate-800">${esc(x.c)}</p><p class="text-[10px] text-slate-400">${S(x.antes)} → ${S(x.ahora)}</p></div>
+          <p class="text-xs font-bold whitespace-nowrap ${x.dif > 0 ? 'text-rose-600' : 'text-emerald-600'}">${x.dif > 0 ? '▲' : '▼'} ${S(Math.abs(x.dif))}</p></div>`).join('')
+        || '<p class="text-xs text-slate-400">Sin datos para comparar.</p>');
+
+  const sel = vista.querySelector('#analisisPersona');
+  sel.value = analisisPersona;
+  sel.onchange = () => { analisisPersona = sel.value; renderAnalisis(); };
 }
 
 window.pagarTarjetaPendiente = async function(id, sugerido) {
