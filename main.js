@@ -8,6 +8,8 @@ export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
 let usuarioActual = null;
 let periodo = { preset: 'mes', offset: 0, desde: null, hasta: null };
 let filtroBusquedaMovimientos = '';
+const filtroMov = { periodo: 'panel', persona: '', categoria: '', tipo: '' };
+let limiteMov = 50;
 let datosCargados = false;
 let cacheDatos = { 
   gastos: [], ingresos: [], configuracion: [], metas: [], tarjetas: [],
@@ -818,8 +820,47 @@ function garantizarContenedoresDashboard() {
   }
 }
 
+function pintarFiltrosMov(panel, movimientos) {
+  let caja = document.getElementById('filtrosMov');
+  if (!caja) {
+    caja = document.createElement('div');
+    caja.id = 'filtrosMov';
+    caja.className = 'mb-2';
+    const clase = 'w-full min-w-0 bg-slate-50 border border-slate-200 rounded-xl px-2 py-2 text-xs font-semibold text-slate-700';
+    caja.innerHTML = `<div class="grid grid-cols-2 gap-2">
+      ${['periodo', 'persona', 'categoria', 'tipo'].map(n => `<select data-filtro="${n}" aria-label="${n}" class="${clase}"></select>`).join('')}
+      </div><p id="resumenMov" class="text-[11px] font-bold text-slate-500 mt-2"></p>`;
+    panel.parentNode.insertBefore(caja, panel);
+    caja.onchange = e => {
+      filtroMov[e.target.dataset.filtro] = e.target.value;
+      limiteMov = 50;
+      procesarYRenderizarDashboard();
+    };
+  }
+  const unicos = campo => [...new Set(movimientos.map(m => m[campo]).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const opciones = {
+    periodo: [['panel', 'Periodo de arriba'], ['todo', 'Todo el historial']],
+    persona: [['', 'Ambos'], ...unicos('responsable').map(v => [v, v])],
+    categoria: [['', 'Toda categoría'], ...unicos('categoria').map(v => [v, v])],
+    tipo: [['', 'Todo tipo'], ['Ingreso', 'Ingresos'], ['Efectivo/Débito', 'Efectivo/Débito'], ['Tarjeta de Crédito', 'Con tarjeta'], ['Pago Tarjeta', 'Pagos de tarjeta']]
+  };
+  caja.querySelectorAll('select').forEach(sel => {
+    const n = sel.dataset.filtro;
+    sel.innerHTML = '';
+    opciones[n].forEach(([v, t]) => sel.add(new Option(t, v)));
+    asegurarOpcion(sel, filtroMov[n], filtroMov[n]);
+    sel.value = filtroMov[n];
+  });
+}
+
+window.verMasMovimientos = function() {
+  limiteMov += 50;
+  procesarYRenderizarDashboard();
+};
+
 window.filtrarMovimientosBusqueda = function(valor) {
   filtroBusquedaMovimientos = String(valor || '').toLowerCase().trim();
+  limiteMov = 50;
   procesarYRenderizarDashboard();
 }
 
@@ -1177,7 +1218,15 @@ function procesarYRenderizarDashboard() {
         return fB > fA ? 1 : -1;
       });
 
+      pintarFiltrosMov(panelMov, movimientos);
+      const rango = calcularRango();
+      const tipoDe = m => m.tipo === 'Ingreso' ? 'Ingreso' : (m.metodo_pago || 'Efectivo/Débito');
       const filtrados = movimientos.filter(m => {
+        const fecha = String(m.fecha || '').substring(0, 10);
+        if (filtroMov.periodo === 'panel' && (fecha < rango.desde || fecha > rango.hasta)) return false;
+        if (filtroMov.persona && m.responsable !== filtroMov.persona) return false;
+        if (filtroMov.categoria && m.categoria !== filtroMov.categoria) return false;
+        if (filtroMov.tipo && tipoDe(m).toLowerCase() !== filtroMov.tipo.toLowerCase()) return false;
         if (!filtroBusquedaMovimientos) return true;
         const texto = `${m.categoria} ${m.responsable} ${m.detalle} ${m.metodo_pago} ${m.tarjeta_nombre}`.toLowerCase();
         return texto.includes(filtroBusquedaMovimientos);
@@ -1186,7 +1235,7 @@ function procesarYRenderizarDashboard() {
       if (filtrados.length === 0) {
           panelMov.innerHTML = '<p class="text-[11px] text-slate-400 py-2">No se encontraron movimientos con ese criterio.</p>';
       } else {
-          filtrados.slice(0, 50).forEach(m => {
+          filtrados.slice(0, limiteMov).forEach(m => {
             const ing = m.tipo === 'Ingreso';
             const metodoLower = String(m.metodo_pago || '').toLowerCase();
             const esTC = metodoLower === 'tarjeta de crédito';
@@ -1221,7 +1270,16 @@ function procesarYRenderizarDashboard() {
                 </div>
               </div>`;
           });
+          if (filtrados.length > limiteMov) {
+            panelMov.insertAdjacentHTML('beforeend', `<button type="button" onclick="window.verMasMovimientos()" class="w-full mt-2 py-3 rounded-xl bg-slate-100 text-xs font-bold text-slate-600">Ver más (${filtrados.length - limiteMov} restantes)</button>`);
+          }
       }
+
+      // Totales de lo filtrado (los pagos de tarjeta no se cuentan dos veces)
+      const suma = lista => lista.reduce((a, m) => a + (Number(m.monto) || 0), 0);
+      const entradas = suma(filtrados.filter(m => m.tipo === 'Ingreso'));
+      const salidas = suma(filtrados.filter(m => m.tipo !== 'Ingreso' && (filtroMov.tipo === 'Pago Tarjeta' || tipoDe(m).toLowerCase() !== 'pago tarjeta')));
+      document.getElementById('resumenMov').textContent = `${filtrados.length} movimientos · Ingresos ${S(entradas)} · ${filtroMov.tipo === 'Pago Tarjeta' ? 'Pagos' : 'Gastos'} ${S(salidas)}`;
     }
 
     renderConfiguracion();
