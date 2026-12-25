@@ -24,6 +24,10 @@
     optgroup { font-weight: 700; color: #475569; } option { font-weight: 500; color: #1e293b; }
     .nav-item.activo { background-color: rgba(255,255,255,.12); color: #fff; }
     .nav-item.activo i { color: #38bdf8; }
+    #btnMas.activo { color: #0f172a; }
+    #btnMas.activo i { color: #38bdf8; }
+    .sin-barra { scrollbar-width: none; }
+    .sin-barra::-webkit-scrollbar { display: none; }
     .chip { border: 1px solid #e2e8f0; background: #fff; color: #475569; }
     .chip.activo { background: #0f172a; border-color: #0f172a; color: #fff; }
     .scroll-fino::-webkit-scrollbar { width: 4px; }
@@ -92,7 +96,7 @@
       
       <!-- Selector de Periodo -->
       <div class="bg-white rounded-3xl border border-slate-200/80 shadow-sm p-3.5">
-        <div class="flex flex-nowrap overflow-x-auto scroll-fino items-center gap-2 pb-1">
+        <div class="flex flex-nowrap overflow-x-auto sin-barra items-center gap-2 pb-1">
           <div class="flex items-center gap-1 mr-1 flex-shrink-0">
             <button onclick="moverPeriodo(-1)" id="btnAnterior" class="w-8 h-8 rounded-xl border border-slate-200 bg-slate-50 text-slate-600 active:scale-95 transition-transform flex items-center justify-center"><i class="fa-solid fa-chevron-left text-[10px]"></i></button>
             <button onclick="moverPeriodo(1)" id="btnSiguiente" class="w-8 h-8 rounded-xl border border-slate-200 bg-slate-50 text-slate-600 active:scale-95 transition-transform flex items-center justify-center"><i class="fa-solid fa-chevron-right text-[10px]"></i></button>
@@ -356,17 +360,17 @@
   <button data-vista="dash" class="nav-item activo flex-1 py-2.5 text-[10px] font-bold text-slate-400 flex flex-col items-center gap-1.5 transition-colors">
     <i class="fa-solid fa-chart-pie text-lg"></i> <span>Panel</span>
   </button>
-  <button data-vista="registro" class="nav-item flex-1 py-2.5 text-[10px] font-bold text-slate-400 flex flex-col items-center gap-1.5 transition-colors">
-    <i class="fa-solid fa-circle-plus text-lg"></i> <span>Registrar</span>
-  </button>
   <button data-vista="pagos" class="nav-item flex-1 py-2.5 text-[10px] font-bold text-slate-400 flex flex-col items-center gap-1.5 transition-colors">
     <i class="fa-solid fa-calendar-check text-lg"></i> <span>Pagos</span>
+  </button>
+  <button data-vista="registro" class="nav-item flex-1 py-2.5 text-[10px] font-bold text-slate-400 flex flex-col items-center gap-1 transition-colors">
+    <span class="-mt-7 w-14 h-14 rounded-full bg-slate-900 text-white border-4 border-white shadow-lg flex items-center justify-center"><i class="fa-solid fa-plus text-xl !text-white"></i></span> <span>Registrar</span>
   </button>
   <button data-vista="deudas" class="nav-item flex-1 py-2.5 text-[10px] font-bold text-slate-400 flex flex-col items-center gap-1.5 transition-colors">
     <i class="fa-solid fa-credit-card text-lg"></i> <span>Créditos</span>
   </button>
-  <button data-vista="config" class="nav-item flex-1 py-2.5 text-[10px] font-bold text-slate-400 flex flex-col items-center gap-1.5 transition-colors">
-    <i class="fa-solid fa-sliders text-lg"></i> <span>Ajustes</span>
+  <button type="button" id="btnMas" onclick="window.abrirMenuMas()" class="flex-1 py-2.5 text-[10px] font-bold text-slate-400 flex flex-col items-center gap-1.5">
+    <i class="fa-solid fa-bars text-lg"></i> <span>Más</span>
   </button>
 </nav>
 
