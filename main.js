@@ -600,6 +600,13 @@ document.addEventListener('DOMContentLoaded', () => {
       }
   }
 
+  const nav = document.getElementById('navMovil');
+  if (nav && window.ResizeObserver) {
+    new ResizeObserver(() => {
+      if (nav.offsetHeight) document.documentElement.style.setProperty('--nav-h', nav.offsetHeight + 'px');
+    }).observe(nav);
+  }
+
   const hoy = new Date();
   ['fechaGasto', 'fechaIngreso'].forEach(id => {
     const input = document.getElementById(id);
@@ -1314,8 +1321,29 @@ function renderFondos() {
   contenedor.innerHTML = html;
 }
 
+/* Ventana de confirmación con el diseño de la app */
+function confirmar(titulo, mensaje, textoAceptar, peligro = false) {
+  return new Promise(resolve => {
+    const d = document.createElement('dialog');
+    d.className = 'm-auto w-[88%] max-w-sm rounded-3xl p-5 shadow-2xl backdrop:bg-slate-900/60';
+    d.innerHTML = `
+      <h3 class="text-base font-bold text-slate-900"></h3>
+      <p class="text-sm text-slate-500 mt-2"></p>
+      <form method="dialog" class="grid grid-cols-2 gap-3 mt-5">
+        <button value="no" class="py-3 rounded-xl bg-slate-100 text-slate-600 text-sm font-bold">Cancelar</button>
+        <button value="si" class="py-3 rounded-xl text-white text-sm font-bold ${peligro ? 'bg-rose-600' : 'bg-emerald-600'}"></button>
+      </form>`;
+    d.querySelector('h3').textContent = titulo;
+    d.querySelector('p').textContent = mensaje;
+    d.querySelector('[value="si"]').textContent = textoAceptar;
+    d.onclose = () => { d.remove(); resolve(d.returnValue === 'si'); };
+    document.body.appendChild(d);
+    d.showModal();
+  });
+}
+
 window.pagarCuotaConFondo = async function(tabla, id, monto) {
-  if (!confirm(`¿Marcar la cuota de ${S(monto)} como pagada con el fondo?`)) return;
+  if (!await confirmar('Pagar cuota', `¿Marcar la cuota de ${S(monto)} como pagada con el fondo?`, 'Sí, marcar')) return;
   const { data, error } = await supabase.from(tabla).update({ pagado: 'Fondo' }).eq('id', id).select();
   if (error || !data?.length) { toast('No se pudo marcar la cuota', false); return; }
   toast('Cuota marcada como pagada', true);
@@ -1773,7 +1801,7 @@ window.enviarIngreso = async function(e) {
 }
 
 window.eliminarMov = async function(id, tipo) {
-  if (!confirm('¿Seguro que deseas eliminar este registro permanentemente?')) return;
+  if (!await confirmar('Eliminar registro', 'Se borrará de forma permanente.', 'Eliminar', true)) return;
   const tabla = tipo === 'Gasto' ? 'gastos' : 'ingresos';
   const { error } = await supabase.from(tabla).delete().eq('id', id);
   if (error) toast('Error al eliminar: ' + error.message, false);
@@ -2089,7 +2117,7 @@ window.editarTarjetaCredito = async function(id) {
 };
 
 window.eliminarTarjetaCredito = async function(id) {
-  if (!confirm('¿Desactivar esta tarjeta de crédito? Tus gastos históricos se mantendrán intactos.')) return;
+  if (!await confirmar('Desactivar tarjeta', 'Tus gastos históricos se mantendrán intactos.', 'Desactivar', true)) return;
   const { error } = await supabase.from('tarjetas_credito').update({ activa: false }).eq('id', id);
   if (error) toast('Error: ' + error.message, false);
   else {
@@ -2234,7 +2262,7 @@ function inicializarModuloMetas() {
           const btnMetas = templateBtn.cloneNode(true);
           btnMetas.dataset.vista = 'metas';
           btnMetas.classList.remove('activo');
-          btnMetas.innerHTML = '<i class="fa-solid fa-bullseye text-lg mb-1 block"></i><span class="text-[10px] font-bold">Metas</span>';
+          btnMetas.innerHTML = '<i class="fa-solid fa-bullseye text-lg"></i> <span>Metas</span>';
           
           const btnAjustes = navContainer.querySelector('.nav-item[data-vista="config"]');
           if (btnAjustes) navContainer.insertBefore(btnMetas, btnAjustes);
@@ -2456,7 +2484,7 @@ window.guardarEdicionMeta = async function(e, id) {
 }
 
 window.eliminarMeta = async function(id) {
-    if(!confirm('¿Estás seguro de eliminar esta meta? El dinero apartado no se registrará como gasto, solo se borrará la meta de la lista.')) return;
+    if (!await confirmar('Eliminar meta', 'El dinero apartado no se registrará como gasto; solo se quitará la meta de la lista.', 'Eliminar', true)) return;
     
     try {
         const { error } = await supabase.from('metas').delete().eq('id', id);
