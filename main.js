@@ -1206,6 +1206,7 @@ function procesarYRenderizarDashboard() {
 
     renderConfiguracion();
     renderFondos();
+    renderPorPagar(saldoHist);
     if(window.renderMetasAhorro) window.renderMetasAhorro();
 
     // Si el usuario tiene abierta la pestaña de Créditos, actualizarla al instante
@@ -1219,6 +1220,82 @@ function procesarYRenderizarDashboard() {
 }
 
 /* RESUMEN EN PANEL PRINCIPAL: SOLO PRÉSTAMOS EN CUOTAS (BCP CRÉDITO Y BBVA CRÉDITO) */
+/* Lo que vence en los próximos 30 días (más lo atrasado) */
+function renderPorPagar(saldo) {
+  const fondos = document.getElementById('panelFondosCreditos');
+  if (!fondos) return;
+  let panel = document.getElementById('panelPorPagar');
+  if (!panel) {
+    panel = document.createElement('div');
+    panel.id = 'panelPorPagar';
+    panel.className = 'bg-white rounded-3xl border border-slate-200/80 shadow-sm p-4 w-full';
+    fondos.parentNode.insertBefore(panel, fondos);
+  }
+
+  const hoy = new Date();
+  const hoyIso = iso(hoy);
+  const limite = iso(new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate() + 30));
+  // Fecha con ese día del mes (31 pasa al último día en meses cortos)
+  const fechaDia = (anio, mes, dia) => new Date(anio, mes, Math.min(dia, new Date(anio, mes + 1, 0).getDate()));
+  const items = [];
+
+  calcularEstadoTarjetas().forEach(t => {
+    const corte = Number(t.dia_corte), pago = Number(t.dia_pago);
+    if (!corte || !pago) {
+      if (t.consumido > 0) items.push({ nombre: t.nombre, fecha: '', monto: t.consumido, fondo: 0 });
+      return;
+    }
+    let ult = fechaDia(hoy.getFullYear(), hoy.getMonth(), corte);
+    if (iso(ult) > hoyIso) ult = fechaDia(hoy.getFullYear(), hoy.getMonth() - 1, corte);
+    let vence = fechaDia(ult.getFullYear(), ult.getMonth(), pago);
+    if (vence <= ult) vence = fechaDia(ult.getFullYear(), ult.getMonth() + 1, pago);
+    const despues = t.movimientosTarjeta
+      .filter(m => m.tipo_tc === 'compra' && String(m.fecha).substring(0, 10) > iso(ult))
+      .reduce((a, m) => a + (Number(m.monto) || 0), 0);
+    const monto = t.consumoInicial + t.comprasTc - despues - t.pagosTc;
+    if (monto > 0.005) items.push({ nombre: t.nombre, fecha: iso(vence), monto, fondo: 0 });
+  });
+
+  [['bcp', 'BCP Crédito'], ['bbva_credito', 'BBVA Crédito']].forEach(([clave, nombre]) => {
+    const cuotas = cacheDatos[clave]?.data || [];
+    const estado = c => String(c.pagado || '').toLowerCase().trim();
+    const valor = c => Number(c.monto || c.cuota || 0);
+    let fondo = cacheDatos.gastos
+      .filter(g => String(g.categoria || '').toLowerCase().trim() === nombre.toLowerCase())
+      .reduce((a, g) => a + (Number(g.monto) || 0), 0)
+      - cuotas.filter(c => estado(c) === 'fondo').reduce((a, c) => a + valor(c), 0);
+    cuotas
+      .filter(c => !['fondo', 'pagado', 'si', 'sí', 'true', '1'].includes(estado(c)))
+      .map(c => ({ c, fecha: String(c.proximo_vencimiento || '').substring(0, 10) }))
+      .filter(x => x.fecha && x.fecha <= limite)
+      .sort((a, b) => a.fecha.localeCompare(b.fecha))
+      .forEach(({ c, fecha }) => {
+        const cubierto = Math.max(0, Math.min(fondo, valor(c)));
+        fondo -= cubierto;
+        items.push({ nombre, fecha, monto: valor(c), fondo: cubierto });
+      });
+  });
+
+  items.sort((a, b) => (a.fecha || '9999').localeCompare(b.fecha || '9999'));
+  const falta = items.reduce((a, i) => a + i.monto - i.fondo, 0);
+  const libre = saldo - falta;
+
+  const filas = items.map(i => {
+    const atrasado = i.fecha && i.fecha < hoyIso;
+    const cuando = !i.fecha ? 'Sin fecha: completa corte y pago'
+      : `${atrasado ? 'Venció' : i.fecha === hoyIso ? 'Vence hoy' : 'Vence'} ${i.fecha.split('-').reverse().join('/')}`;
+    return `<div class="flex justify-between gap-3 py-2 border-b border-slate-100">
+      <div><p class="text-xs font-bold text-slate-800">${esc(i.nombre)}</p>
+      <p class="text-[10px] ${atrasado ? 'text-rose-600 font-bold' : 'text-slate-400'}">${cuando}${i.fondo > 0 ? ` · fondo cubre ${S(i.fondo)}` : ''}</p></div>
+      <p class="text-xs font-bold text-slate-800 whitespace-nowrap">${S(i.monto)}</p></div>`;
+  }).join('');
+
+  panel.innerHTML = `<h3 class="text-sm font-bold text-slate-800 mb-1">Por pagar · próximos 30 días</h3>
+    ${filas || '<p class="text-xs text-slate-400 py-2">No hay pagos pendientes.</p>'}
+    <div class="flex justify-between text-xs mt-3 text-slate-500"><span>Falta cubrir con el saldo</span><b>${S(falta)}</b></div>
+    <div class="flex justify-between text-sm mt-1 font-bold ${libre < 0 ? 'text-rose-600' : 'text-emerald-600'}"><span>${libre < 0 ? 'Te faltaría' : 'Queda libre'}</span><span>${S(Math.abs(libre))}</span></div>`;
+}
+
 function renderFondos() {
   const dashView = document.getElementById('viewDash');
   if(!dashView) return;
