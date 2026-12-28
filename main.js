@@ -355,7 +355,7 @@ window.abrirMenuMas = function() {
   const d = document.createElement('dialog');
   d.className = 'w-full max-w-none mb-0 mx-0 rounded-t-3xl p-4 pb-8 shadow-2xl backdrop:bg-slate-900/50';
   const opcion = (vista, icono, texto) => `<button type="button" data-ir="${vista}" class="w-full flex items-center gap-4 px-3 py-4 text-sm font-bold text-slate-700 border-b border-slate-100"><i class="fa-solid ${icono} w-6 text-center text-lg text-sky-500"></i>${texto}</button>`;
-  d.innerHTML = opcion('analisis', 'fa-chart-column', 'Análisis') + opcion('metas', 'fa-bullseye', 'Metas de ahorro') + opcion('config', 'fa-sliders', 'Ajustes')
+  d.innerHTML = opcion('analisis', 'fa-chart-column', 'Análisis') + opcion('config', 'fa-sliders', 'Ajustes')
     + '<button type="button" data-cerrar class="w-full mt-3 py-3 rounded-xl bg-slate-100 text-sm font-bold text-slate-600">Cerrar</button>';
   d.onclick = e => {
     const boton = e.target.closest('button');
@@ -368,7 +368,7 @@ window.abrirMenuMas = function() {
 };
 
 window.mostrarVista = function(vista) {
-  const mapa = { dash: 'viewDash', registro: 'viewRegistro', creditos: 'viewDeudas', config: 'viewConfig', metas: 'viewMetas', pagos: 'viewPagos', analisis: 'viewAnalisis' };
+  const mapa = { dash: 'viewDash', registro: 'viewRegistro', creditos: 'viewDeudas', config: 'viewConfig', metas: 'viewMetas', analisis: 'viewAnalisis' };
   Object.keys(mapa).forEach(v => {
     const el = document.getElementById(mapa[v]);
     if(el) el.classList.toggle('hidden', v !== vista);
@@ -377,8 +377,8 @@ window.mostrarVista = function(vista) {
     const activo = b.dataset.vista === vista || (vista === 'creditos' && b.dataset.vista === 'deudas');
     b.classList.toggle('activo', activo);
   });
-  document.getElementById('btnMas')?.classList.toggle('activo', vista === 'metas' || vista === 'config' || vista === 'analisis');
-  const titulos = { dash: 'Panel General', registro: 'Nuevo Registro', creditos: 'Créditos y Tarjetas', config: 'Ajustes', metas: 'Metas de Ahorro', pagos: 'Por Pagar', analisis: 'Análisis' };
+  document.getElementById('btnMas')?.classList.toggle('activo', vista === 'config' || vista === 'analisis');
+  const titulos = { dash: 'Panel General', registro: 'Nuevo Registro', creditos: 'Créditos y Tarjetas', config: 'Ajustes', metas: 'Metas de Ahorro', analisis: 'Análisis' };
   const titMovil = document.getElementById('tituloVistaMovil');
   if(titMovil) titMovil.innerText = titulos[vista];
   
@@ -698,16 +698,14 @@ window.cargarDashboard = async function(silencioso = false) {
       safeQuerySupabase(() => supabase.from('metas').select('*').order('id', { ascending: true })),
       safeQuerySupabase(() => supabase.from('tarjetas_credito').select('*').order('id', { ascending: true })),
       safeQuerySupabase(() => supabase.from('bcp_credito').select('*')),
-      safeQuerySupabase(() => supabase.from('bbva_credito').select('*')),
-      safeQuerySupabase(() => supabase.from('gastos_fijos').select('*').order('desde'))
+      safeQuerySupabase(() => supabase.from('bbva_credito').select('*'))
     ]);
 
     // Si algo falla, no se reemplazan los datos anteriores por listas vacías
     const fallo = resultados.find(r => r.error);
     if (fallo) throw fallo.error;
 
-    const [resG, resI, resC, resM, resT, resBcp, resBbva, resFijos] = resultados;
-    cacheDatos.fijos = resFijos.data;
+    const [resG, resI, resC, resM, resT, resBcp, resBbva] = resultados;
     cacheDatos.gastos = resG.data.map(normalizar);
     cacheDatos.ingresos = resI.data.map(normalizar);
     cacheDatos.configuracion = resC.data.map(normalizar);
@@ -1284,8 +1282,6 @@ function procesarYRenderizarDashboard() {
 
     renderConfiguracion();
     renderFondos();
-    renderPorPagar(saldoHist);
-    renderGastosFijos();
     renderAnalisis();
     if(window.renderMetasAhorro) window.renderMetasAhorro();
 
@@ -1300,96 +1296,6 @@ function procesarYRenderizarDashboard() {
 }
 
 /* RESUMEN EN PANEL PRINCIPAL: SOLO PRÉSTAMOS EN CUOTAS (BCP CRÉDITO Y BBVA CRÉDITO) */
-/* Lo que vence en los próximos 30 días (más lo atrasado) */
-function renderPorPagar(saldo) {
-  const vistaPagos = document.getElementById('viewPagos');
-  if (!vistaPagos) return;
-  let panel = document.getElementById('panelPorPagar');
-  if (!panel) {
-    panel = document.createElement('div');
-    panel.id = 'panelPorPagar';
-    panel.className = 'bg-white rounded-3xl border border-slate-200/80 shadow-sm p-4 w-full';
-    vistaPagos.prepend(panel);
-  }
-
-  const hoy = new Date();
-  const hoyIso = iso(hoy);
-  const limite = iso(new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate() + 30));
-  // Fecha con ese día del mes (31 pasa al último día en meses cortos)
-  const fechaDia = (anio, mes, dia) => new Date(anio, mes, Math.min(dia, new Date(anio, mes + 1, 0).getDate()));
-  const items = [];
-
-  calcularEstadoTarjetas().forEach(t => {
-    const corte = Number(t.dia_corte), pago = Number(t.dia_pago);
-    if (!corte || !pago) {
-      if (t.consumido > 0) items.push({ nombre: t.nombre, fecha: '', monto: t.consumido, fondo: 0, tarjeta: t.id });
-      return;
-    }
-    let ult = fechaDia(hoy.getFullYear(), hoy.getMonth(), corte);
-    if (iso(ult) > hoyIso) ult = fechaDia(hoy.getFullYear(), hoy.getMonth() - 1, corte);
-    let vence = fechaDia(ult.getFullYear(), ult.getMonth(), pago);
-    if (vence <= ult) vence = fechaDia(ult.getFullYear(), ult.getMonth() + 1, pago);
-    const despues = t.movimientosTarjeta
-      .filter(m => m.tipo_tc === 'compra' && String(m.fecha).substring(0, 10) > iso(ult))
-      .reduce((a, m) => a + (Number(m.monto) || 0), 0);
-    const monto = t.consumoInicial + t.comprasTc - despues - t.pagosTc;
-    if (monto > 0.005) items.push({ nombre: t.nombre, fecha: iso(vence), monto, fondo: 0, tarjeta: t.id });
-  });
-
-  [['bcp', 'BCP Crédito'], ['bbva_credito', 'BBVA Crédito']].forEach(([clave, nombre]) => {
-    const cuotas = cacheDatos[clave]?.data || [];
-    const estado = c => String(c.pagado || '').toLowerCase().trim();
-    const valor = c => Number(c.monto || c.cuota || 0);
-    let fondo = cacheDatos.gastos
-      .filter(g => String(g.categoria || '').toLowerCase().trim() === nombre.toLowerCase())
-      .reduce((a, g) => a + (Number(g.monto) || 0), 0)
-      - cuotas.filter(c => estado(c) === 'fondo').reduce((a, c) => a + valor(c), 0);
-    cuotas
-      .filter(c => !['fondo', 'pagado', 'si', 'sí', 'true', '1'].includes(estado(c)))
-      .map(c => ({ c, fecha: String(c.proximo_vencimiento || '').substring(0, 10) }))
-      .filter(x => x.fecha && x.fecha <= limite)
-      .sort((a, b) => a.fecha.localeCompare(b.fecha))
-      .forEach(({ c, fecha }) => {
-        const cubierto = Math.max(0, Math.min(fondo, valor(c)));
-        fondo -= cubierto;
-        items.push({ nombre, fecha, monto: valor(c), fondo: cubierto, tabla: cacheDatos[clave].tabla, cuota: c.id });
-      });
-  });
-
-  (cacheDatos.fijos || []).forEach(f => {
-    const [a, m, d] = f.desde.split('-').map(Number);
-    for (let n = 0; ; n++) {
-      const fecha = iso(fechaDia(a, m - 1 + n, d));
-      if (fecha > limite) break;
-      const periodo = fecha.substring(0, 7);
-      const pagado = cacheDatos.gastos.some(g => g.gasto_fijo_id === f.id && g.periodo === periodo);
-      if (!pagado) items.push({ nombre: etiquetaFijo(f), fecha, monto: Number(f.monto), fondo: 0, fijo: f.id, periodo });
-    }
-  });
-
-  items.sort((a, b) => (a.fecha || '9999').localeCompare(b.fecha || '9999'));
-  const falta = items.reduce((a, i) => a + i.monto - i.fondo, 0);
-  const libre = saldo - falta;
-
-  const filas = items.map(i => {
-    const atrasado = i.fecha && i.fecha < hoyIso;
-    const cuando = !i.fecha ? 'Sin fecha: completa corte y pago'
-      : `${atrasado ? 'Venció' : i.fecha === hoyIso ? 'Vence hoy' : 'Vence'} ${i.fecha.split('-').reverse().join('/')}`;
-    return `<div class="flex justify-between gap-3 py-2 border-b border-slate-100">
-      <div><p class="text-xs font-bold text-slate-800">${esc(i.nombre)}</p>
-      <p class="text-[10px] ${atrasado ? 'text-rose-600 font-bold' : 'text-slate-400'}">${cuando}${i.fondo > 0 ? ` · fondo cubre ${S(i.fondo)}` : ''}</p></div>
-      <div class="text-right whitespace-nowrap"><p class="text-xs font-bold text-slate-800">${S(i.monto)}</p>
-      ${i.fijo ? `<button type="button" onclick="window.pagarGastoFijo(${i.fijo}, '${i.periodo}')" class="mt-1 text-[10px] font-bold text-white bg-emerald-600 rounded-lg px-3 py-1">Pagar</button>` : ''}
-      ${i.tarjeta ? `<button type="button" onclick="window.pagarTarjetaPendiente(${Number(i.tarjeta)}, ${i.monto.toFixed(2)})" class="mt-1 text-[10px] font-bold text-white bg-emerald-600 rounded-lg px-3 py-1">Pagar</button>` : ''}
-      ${i.cuota ? `<button type="button" onclick="window.pagarCuotaPendiente('${i.tabla}', ${Number(i.cuota)}, '${i.nombre}', ${i.monto}, ${i.fondo})" class="mt-1 text-[10px] font-bold text-white bg-emerald-600 rounded-lg px-3 py-1">Pagar</button>` : ''}</div></div>`;
-  }).join('');
-
-  panel.innerHTML = `<h3 class="text-sm font-bold text-slate-800 mb-1">Por pagar · próximos 30 días</h3>
-    ${filas || '<p class="text-xs text-slate-400 py-2">No hay pagos pendientes.</p>'}
-    <div class="flex justify-between text-xs mt-3 text-slate-500"><span>Falta cubrir con el saldo</span><b>${S(falta)}</b></div>
-    <div class="flex justify-between text-sm mt-1 font-bold ${libre < 0 ? 'text-rose-600' : 'text-emerald-600'}"><span>${libre < 0 ? 'Te faltaría' : 'Queda libre'}</span><span>${S(Math.abs(libre))}</span></div>`;
-}
-
 /* Comparación de 6 meses y analista automático (reglas sobre tus datos) */
 let analisisPersona = '';
 function renderAnalisis() {
@@ -1468,153 +1374,6 @@ function renderAnalisis() {
   sel.value = analisisPersona;
   sel.onchange = () => { analisisPersona = sel.value; renderAnalisis(); };
 }
-
-window.pagarTarjetaPendiente = async function(id, sugerido) {
-  const t = cacheDatos.tarjetas.find(x => Number(x.id) === id);
-  if (!t) return;
-  const monto = await confirmar(`Pagar ${t.nombre}`, 'Se registrará un pago de hoy. Ajusta el monto según tu estado de cuenta.', 'Registrar pago', false, sugerido);
-  if (monto === null) return;
-  if (!(monto > 0)) { toast('Ingresa un monto válido', false); return; }
-  const { error } = await supabase.from('gastos').insert([{
-    fecha: iso(new Date()), categoria: t.nombre, monto, descripcion: `Abono / Pago a ${t.nombre}`,
-    responsable: usuarioActual, metodo_pago: 'Pago Tarjeta', tarjeta_id: t.id
-  }]);
-  toast(error ? 'No se pudo registrar' : 'Pago registrado', !error);
-  cargarDashboard();
-};
-
-/* Paga una cuota: lo que no cubre el fondo sale del saldo */
-window.pagarCuotaPendiente = async function(tabla, id, nombre, monto, fondo) {
-  const resto = Math.round((monto - fondo) * 100) / 100;
-  const detalle = resto > 0
-    ? `Se registrará un gasto de ${S(resto)}${fondo > 0 ? ` y el fondo cubrirá ${S(fondo)}` : ''}.`
-    : 'El fondo cubre toda la cuota.';
-  if (!await confirmar(`Pagar ${nombre}`, detalle, 'Pagar')) return;
-
-  const actual = await supabase.from(tabla).select('pagado').eq('id', id);
-  if (actual.error || !actual.data?.length) { toast('No se pudo verificar la cuota', false); return; }
-  if (['fondo', 'pagado', 'si', 'sí', 'true', '1'].includes(String(actual.data[0].pagado || '').toLowerCase().trim())) {
-    toast('Esa cuota ya estaba pagada', false); cargarDashboard(); return;
-  }
-  if (resto > 0) {
-    const { error } = await supabase.from('gastos').insert([{
-      fecha: iso(new Date()), categoria: nombre, monto: resto, descripcion: 'Pago de cuota',
-      responsable: usuarioActual, metodo_pago: 'Efectivo/Débito'
-    }]);
-    if (error) { toast('No se pudo registrar el pago', false); return; }
-  }
-  // La cuota consume del fondo, donde acaba de entrar el gasto
-  const { data, error } = await supabase.from(tabla).update({ pagado: 'Fondo' }).eq('id', id).select();
-  toast(error || !data?.length ? 'El dinero quedó en el fondo; vuelve a pulsar Pagar' : 'Cuota pagada', !error && !!data?.length);
-  cargarDashboard();
-};
-
-window.pagarGastoFijo = async function(id, periodo) {
-  const f = cacheDatos.fijos.find(x => x.id === id);
-  if (!f) return;
-  const monto = await confirmar(`Pagar ${etiquetaFijo(f)}`, 'Se registrará como gasto de hoy, en efectivo o débito. Puedes ajustar el monto.', 'Registrar pago', false, f.monto);
-  if (monto === null) return;
-  if (!(monto > 0)) { toast('Ingresa un monto válido', false); return; }
-  const { error } = await supabase.from('gastos').insert([{
-    fecha: iso(new Date()), categoria: f.categoria, monto, descripcion: f.nombre !== f.categoria ? f.nombre : 'Gasto fijo',
-    responsable: usuarioActual, metodo_pago: 'Efectivo/Débito', gasto_fijo_id: f.id, periodo
-  }]);
-  if (error) toast(error.code === '23505' ? 'Ese pago ya estaba registrado' : 'No se pudo registrar', false);
-  else toast('Pago registrado', true);
-  cargarDashboard();
-};
-
-/* Administración de gastos fijos en Ajustes */
-function renderGastosFijos() {
-  const vista = document.getElementById('viewPagos');
-  if (!vista) return;
-  let caja = document.getElementById('cajaFijos');
-  if (!caja) {
-    caja = document.createElement('div');
-    caja.id = 'cajaFijos';
-    caja.className = 'bg-white rounded-3xl border border-slate-200/80 shadow-sm p-4 mt-4';
-    const campo = 'border border-slate-200 rounded-xl px-3 py-2.5 text-sm w-full bg-white';
-    caja.innerHTML = `<h3 class="text-sm font-bold text-slate-800 mb-3">Gastos fijos mensuales</h3>
-      <form id="formFijo" class="grid grid-cols-2 gap-2">
-        <label class="text-xs text-slate-500">Categoría<select name="categoria" required class="${campo} mt-1"></select></label>
-        <label class="text-xs text-slate-500">Monto S/<input name="monto" type="number" step="0.01" min="0.01" required class="${campo} mt-1"></label>
-        <label class="col-span-2 text-xs text-slate-500">Próximo pago<input name="desde" type="date" required class="${campo} mt-1"></label>
-        <label class="col-span-2 text-xs text-slate-500">Nota (opcional)<input name="nombre" maxlength="30" placeholder="Ej. Trabajo" class="${campo} mt-1"></label>
-        <button id="guardarFijo" class="col-span-2 bg-slate-900 text-white text-sm font-bold py-3 rounded-xl">Agregar gasto fijo</button>
-        <button type="button" id="cancelarFijo" class="hidden col-span-2 text-xs font-bold text-slate-500 py-2">Cancelar edición</button>
-      </form>
-      <div id="listaFijos" class="mt-3"></div>`;
-    vista.appendChild(caja);
-    caja.querySelector('#cancelarFijo').onclick = terminarEdicionFijo;
-    caja.querySelector('form').onsubmit = async e => {
-      e.preventDefault();
-      const form = e.target, boton = form.querySelector('#guardarFijo');
-      boton.disabled = true;
-      const datos = Object.fromEntries(new FormData(form));
-      datos.nombre = datos.nombre.trim() || datos.categoria;
-      const id = Number(form.dataset.id);
-      const tabla = supabase.from('gastos_fijos');
-      const { error } = await (id ? tabla.update(datos).eq('id', id) : tabla.insert([datos]));
-      boton.disabled = false;
-      if (error) { toast('No se pudo guardar', false); return; }
-      terminarEdicionFijo();
-      toast(id ? 'Gasto fijo actualizado' : 'Gasto fijo agregado', true);
-      cargarDashboard();
-    };
-  }
-
-  const sel = caja.querySelector('select'), elegida = sel.value;
-  const categorias = cacheDatos.configuracion.filter(c => c.tipo === 'Gasto').map(c => c.categoria);
-  sel.innerHTML = '';
-  categorias.forEach(c => sel.add(new Option(c, c)));
-  if (elegida) { asegurarOpcion(sel, elegida, elegida); sel.value = elegida; }
-
-  caja.querySelector('#listaFijos').innerHTML = (cacheDatos.fijos || []).map(f => `
-    <div class="flex justify-between items-center gap-3 py-2 border-t border-slate-100">
-      <div><p class="text-xs font-bold text-slate-800">${esc(etiquetaFijo(f))} · ${S(f.monto)}</p>
-      <p class="text-[10px] text-slate-400">Día ${Number(f.desde.slice(8, 10))} de cada mes</p></div>
-      <div class="flex gap-1">
-        <button type="button" onclick="window.editarGastoFijo(${Number(f.id)})" class="text-[11px] font-bold text-slate-600 bg-slate-100 rounded-lg px-3 py-2">Editar</button>
-        <button type="button" onclick="window.eliminarGastoFijo(${Number(f.id)})" class="text-[11px] font-bold text-rose-600 px-2 py-2">Quitar</button>
-      </div>
-    </div>`).join('');
-}
-
-/* "Celulares · Trabajo" cuando el gasto fijo tiene nota */
-function etiquetaFijo(f) {
-  return f.nombre && f.nombre !== f.categoria ? `${f.categoria} · ${f.nombre}` : f.categoria;
-}
-
-function terminarEdicionFijo() {
-  const form = document.getElementById('formFijo');
-  form.reset();
-  delete form.dataset.id;
-  document.getElementById('guardarFijo').textContent = 'Agregar gasto fijo';
-  document.getElementById('cancelarFijo').classList.add('hidden');
-}
-
-window.editarGastoFijo = function(id) {
-  const f = cacheDatos.fijos.find(x => x.id === id);
-  if (!f) return;
-  const form = document.getElementById('formFijo');
-  form.dataset.id = id;
-  asegurarOpcion(form.elements.categoria, f.categoria, f.categoria);
-  form.elements.categoria.value = f.categoria;
-  form.elements.monto.value = f.monto;
-  form.elements.nombre.value = f.nombre !== f.categoria ? f.nombre : '';
-  form.elements.desde.value = f.desde;
-  document.getElementById('guardarFijo').textContent = 'Guardar cambios';
-  document.getElementById('cancelarFijo').classList.remove('hidden');
-  form.scrollIntoView({ behavior: 'smooth', block: 'center' });
-};
-
-window.eliminarGastoFijo = async function(id) {
-  if (!await confirmar('Quitar gasto fijo', 'Los pagos ya registrados se conservan.', 'Quitar', true)) return;
-  const { error } = await supabase.from('gastos_fijos').delete().eq('id', id);
-  if (error) toast('No se pudo quitar', false);
-  else if (Number(document.getElementById('formFijo').dataset.id) === id) terminarEdicionFijo();
-  cargarDashboard();
-};
 
 function renderFondos() {
   const dashView = document.getElementById('viewDash');
