@@ -8,7 +8,7 @@ export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
 let usuarioActual = null;
 let periodo = { preset: 'mes', offset: 0, desde: null, hasta: null };
 let filtroBusquedaMovimientos = '';
-const filtroMov = { periodo: 'panel', persona: '', categoria: '', tipo: '' };
+const filtroMov = { periodo: 'mes', persona: '', categoria: '', tipo: '' };
 let limiteMov = 50;
 let datosCargados = false;
 let cacheDatos = { 
@@ -355,7 +355,7 @@ window.abrirMenuMas = function() {
   const d = document.createElement('dialog');
   d.className = 'w-full max-w-none mb-0 mx-0 rounded-t-3xl p-4 pb-8 shadow-2xl backdrop:bg-slate-900/50';
   const opcion = (vista, icono, texto) => `<button type="button" data-ir="${vista}" class="w-full flex items-center gap-4 px-3 py-4 text-sm font-bold text-slate-700 border-b border-slate-100"><i class="fa-solid ${icono} w-6 text-center text-lg text-sky-500"></i>${texto}</button>`;
-  d.innerHTML = opcion('analisis', 'fa-chart-column', 'Análisis') + opcion('config', 'fa-sliders', 'Ajustes')
+  d.innerHTML = opcion('movimientos', 'fa-list', 'Movimientos') + opcion('analisis', 'fa-chart-column', 'Análisis') + opcion('config', 'fa-sliders', 'Ajustes')
     + '<button type="button" data-cerrar class="w-full mt-3 py-3 rounded-xl bg-slate-100 text-sm font-bold text-slate-600">Cerrar</button>';
   d.onclick = e => {
     const boton = e.target.closest('button');
@@ -368,7 +368,7 @@ window.abrirMenuMas = function() {
 };
 
 window.mostrarVista = function(vista) {
-  const mapa = { dash: 'viewDash', registro: 'viewRegistro', creditos: 'viewDeudas', config: 'viewConfig', metas: 'viewMetas', analisis: 'viewAnalisis' };
+  const mapa = { dash: 'viewDash', registro: 'viewRegistro', creditos: 'viewDeudas', config: 'viewConfig', metas: 'viewMetas', analisis: 'viewAnalisis', movimientos: 'viewMovimientos' };
   Object.keys(mapa).forEach(v => {
     const el = document.getElementById(mapa[v]);
     if(el) el.classList.toggle('hidden', v !== vista);
@@ -377,8 +377,8 @@ window.mostrarVista = function(vista) {
     const activo = b.dataset.vista === vista || (vista === 'creditos' && b.dataset.vista === 'deudas');
     b.classList.toggle('activo', activo);
   });
-  document.getElementById('btnMas')?.classList.toggle('activo', vista === 'config' || vista === 'analisis');
-  const titulos = { dash: 'Panel General', registro: 'Nuevo Registro', creditos: 'Créditos y Tarjetas', config: 'Ajustes', metas: 'Metas de Ahorro', analisis: 'Análisis' };
+  document.getElementById('btnMas')?.classList.toggle('activo', vista === 'config' || vista === 'analisis' || vista === 'movimientos');
+  const titulos = { dash: 'Panel General', registro: 'Nuevo Registro', creditos: 'Créditos y Tarjetas', config: 'Ajustes', metas: 'Metas de Ahorro', analisis: 'Análisis', movimientos: 'Movimientos' };
   const titMovil = document.getElementById('tituloVistaMovil');
   if(titMovil) titMovil.innerText = titulos[vista];
   
@@ -837,7 +837,7 @@ function pintarFiltrosMov(panel, movimientos) {
   }
   const unicos = campo => [...new Set(movimientos.map(m => m[campo]).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   const opciones = {
-    periodo: [['panel', 'Periodo de arriba'], ['todo', 'Todo el historial']],
+    periodo: [['mes', 'Este mes'], ['anterior', 'Mes anterior'], ['anio', 'Este año'], ['todo', 'Todo el historial']],
     persona: [['', 'Ambos'], ...unicos('responsable').map(v => [v, v])],
     categoria: [['', 'Toda categoría'], ...unicos('categoria').map(v => [v, v])],
     tipo: [['', 'Todo tipo'], ['Ingreso', 'Ingresos'], ['Efectivo/Débito', 'Efectivo/Débito'], ['Tarjeta de Crédito', 'Con tarjeta'], ['Pago Tarjeta', 'Pagos de tarjeta']]
@@ -1217,11 +1217,17 @@ function procesarYRenderizarDashboard() {
       });
 
       pintarFiltrosMov(panelMov, movimientos);
-      const rango = calcularRango();
+      const hoy = new Date();
+      const prefijo = {
+        mes: iso(hoy).substring(0, 7),
+        anterior: iso(new Date(hoy.getFullYear(), hoy.getMonth() - 1, 1)).substring(0, 7),
+        anio: String(hoy.getFullYear()),
+        todo: ''
+      }[filtroMov.periodo];
       const tipoDe = m => m.tipo === 'Ingreso' ? 'Ingreso' : (m.metodo_pago || 'Efectivo/Débito');
       const filtrados = movimientos.filter(m => {
         const fecha = String(m.fecha || '').substring(0, 10);
-        if (filtroMov.periodo === 'panel' && (fecha < rango.desde || fecha > rango.hasta)) return false;
+        if (!fecha.startsWith(prefijo)) return false;
         if (filtroMov.persona && m.responsable !== filtroMov.persona) return false;
         if (filtroMov.categoria && m.categoria !== filtroMov.categoria) return false;
         if (filtroMov.tipo && tipoDe(m).toLowerCase() !== filtroMov.tipo.toLowerCase()) return false;
