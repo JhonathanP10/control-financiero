@@ -1,7 +1,7 @@
 import { createClient } from '@supabase/supabase-js'
 
-const SUPABASE_URL = 'https://mvsepnwkkcibzskuapsz.supabase.co'
-const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im12c2Vwbndra2NpYnpza3VhcHN6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTA5MDc0MTAsImV4cCI6MjEwNjQ4MzQxMH0.pDg6hJTFl7MnuadztS_cmZLgKk9rydvmlHtEfhT25H0'
+const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || 'https://mvsepnwkkcibzskuapsz.supabase.co'
+const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im12c2Vwbndra2NpYnpza3VhcHN6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTA5MDc0MTAsImV4cCI6MjEwNjQ4MzQxMH0.pDg6hJTFl7MnuadztS_cmZLgKk9rydvmlHtEfhT25H0'
 
 export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
 
@@ -125,13 +125,189 @@ function calcularEstadoTarjetas() {
 }
 
 /* SISTEMA DE AUTH PROFESIONAL Y SEGURO */
-async function verificarAutenticacion() {
+let enRecuperacionClave = false;
+let canalRealtime = null;
+let timerRealtime = null;
+let sesionActivaId = null;
+
+function obtenerNombreUsuario(email) {
+  const emailLower = String(email || '').toLowerCase();
+  if (emailLower.includes('jhonathan') || emailLower.includes('pernia')) return 'Jhonathan';
+  if (emailLower.includes('sindy')) return 'Sindy';
+  const parts = String(email || '').split('@')[0];
+  return parts ? parts.charAt(0).toUpperCase() + parts.slice(1) : 'Usuario';
+}
+
+function esUrlRecuperacion() {
+  return window.location.hash.includes('type=recovery') ||
+    new URLSearchParams(window.location.search).get('type') === 'recovery';
+}
+
+function asegurarCapaLogin() {
   let layer = document.getElementById('viewLogin');
   if (!layer) {
     layer = document.createElement('div');
     layer.id = 'viewLogin';
     layer.className = 'fixed inset-0 z-50 bg-slate-950 flex items-center justify-center p-4 transition-opacity duration-300';
     document.body.appendChild(layer);
+  }
+  return layer;
+}
+
+function mostrarPantallaLogin() {
+  const layer = asegurarCapaLogin();
+  layer.innerHTML = `
+    <div class="bg-slate-900 border border-slate-800/80 rounded-3xl p-8 max-w-md w-full shadow-2xl text-center relative overflow-hidden animate-fade-in">
+      <div class="absolute -top-24 -right-24 w-48 h-48 bg-sky-500/10 rounded-full blur-3xl pointer-events-none"></div>
+      <div class="absolute -bottom-24 -left-24 w-48 h-48 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none"></div>
+
+      <div class="w-16 h-16 bg-gradient-to-tr from-sky-500 to-indigo-600 text-white rounded-2xl flex items-center justify-center mx-auto mb-4 text-2xl shadow-xl shadow-sky-500/20">
+        <i class="fa-solid fa-vault"></i>
+      </div>
+      <h2 class="text-xl font-black text-white tracking-tight mb-1">Acceso al Sistema</h2>
+      <p class="text-xs text-slate-400 mb-6 font-medium">Ingresa tus credenciales para continuar</p>
+      
+      <form id="formLogin" onsubmit="window.ejecutarLogin(event)" class="space-y-4 text-left relative z-10">
+        <div>
+          <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 ml-1">Correo Electrónico</label>
+          <div class="relative">
+            <span class="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-slate-500 text-sm">
+              <i class="fa-solid fa-envelope"></i>
+            </span>
+            <input type="email" id="loginEmail" required placeholder="tu@correo.com" class="w-full bg-slate-950/60 border border-slate-800 rounded-2xl pl-11 pr-4 py-3.5 text-sm font-semibold text-white placeholder-slate-600 outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20 transition-all">
+          </div>
+        </div>
+        <div>
+          <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 ml-1">Contraseña</label>
+          <div class="relative">
+            <span class="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-slate-500 text-sm">
+              <i class="fa-solid fa-lock"></i>
+            </span>
+            <input type="password" id="loginClave" required placeholder="••••••••" class="w-full bg-slate-950/60 border border-slate-800 rounded-2xl pl-11 pr-4 py-3.5 text-sm font-semibold text-white placeholder-slate-600 outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20 transition-all">
+          </div>
+        </div>
+        <button type="submit" id="btnIngresarApp" class="w-full bg-gradient-to-r from-sky-500 to-indigo-600 active:scale-95 text-white font-bold py-3.5 rounded-2xl text-sm shadow-lg shadow-sky-500/25 transition-all mt-2">
+          Iniciar Sesión
+        </button>
+        <div class="text-center pt-2">
+          <button type="button" onclick="window.recuperarContrasena()" class="text-xs text-sky-400 font-semibold hover:text-sky-300 transition-colors">
+            ¿Olvidaste tu contraseña?
+          </button>
+        </div>
+      </form>
+    </div>`;
+  layer.classList.remove('hidden');
+}
+
+function mostrarPantallaNuevaClaveRecovery() {
+  const layer = asegurarCapaLogin();
+  layer.innerHTML = `
+    <div class="bg-slate-900 border border-slate-800/80 rounded-3xl p-8 max-w-md w-full shadow-2xl text-center relative overflow-hidden animate-fade-in">
+      <div class="absolute -top-24 -right-24 w-48 h-48 bg-sky-500/10 rounded-full blur-3xl pointer-events-none"></div>
+      <div class="absolute -bottom-24 -left-24 w-48 h-48 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none"></div>
+
+      <div class="w-16 h-16 bg-gradient-to-tr from-sky-500 to-indigo-600 text-white rounded-2xl flex items-center justify-center mx-auto mb-4 text-2xl shadow-xl shadow-sky-500/20">
+        <i class="fa-solid fa-key"></i>
+      </div>
+      <h2 class="text-xl font-black text-white tracking-tight mb-1">Nueva Contraseña</h2>
+      <p class="text-xs text-slate-400 mb-6 font-medium">Define una nueva contraseña para recuperar tu acceso</p>
+
+      <form id="formNuevaClaveRecovery" onsubmit="window.guardarClaveRecovery(event)" class="space-y-4 text-left relative z-10">
+        <div>
+          <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 ml-1">Nueva Contraseña</label>
+          <input type="password" id="recoveryNuevaClave" required minlength="6" placeholder="Mínimo 6 caracteres" class="w-full bg-slate-950/60 border border-slate-800 rounded-2xl px-4 py-3.5 text-sm font-semibold text-white placeholder-slate-600 outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20 transition-all">
+        </div>
+        <div>
+          <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 ml-1">Confirmar Contraseña</label>
+          <input type="password" id="recoveryConfirmarClave" required minlength="6" placeholder="Repite tu contraseña" class="w-full bg-slate-950/60 border border-slate-800 rounded-2xl px-4 py-3.5 text-sm font-semibold text-white placeholder-slate-600 outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20 transition-all">
+        </div>
+        <button type="submit" id="btnGuardarClaveRecovery" class="w-full bg-gradient-to-r from-sky-500 to-indigo-600 active:scale-95 text-white font-bold py-3.5 rounded-2xl text-sm shadow-lg shadow-sky-500/25 transition-all mt-2">
+          Guardar y Entrar
+        </button>
+      </form>
+    </div>`;
+  layer.classList.remove('hidden');
+}
+
+window.guardarClaveRecovery = async function(e) {
+  if (e) e.preventDefault();
+  const nueva = document.getElementById('recoveryNuevaClave')?.value || '';
+  const confirmacion = document.getElementById('recoveryConfirmarClave')?.value || '';
+  const btn = document.getElementById('btnGuardarClaveRecovery');
+
+  if (nueva.length < 6) { toast('La contraseña debe tener al menos 6 caracteres', false); return; }
+  if (nueva !== confirmacion) { toast('Las contraseñas no coinciden', false); return; }
+
+  if (btn) { btn.innerText = 'Guardando...'; btn.disabled = true; }
+  try {
+    const { data, error } = await supabase.auth.updateUser({ password: nueva });
+    if (error) throw error;
+
+    enRecuperacionClave = false;
+    if (window.location.hash || window.location.search.includes('type=recovery')) {
+      window.history.replaceState({}, document.title, window.location.pathname);
+    }
+    toast('¡Contraseña actualizada con éxito!', true);
+    if (data?.user) {
+      entrarConSesion({ user: data.user });
+    } else {
+      verificarAutenticacion();
+    }
+  } catch (err) {
+    toast('Error al actualizar contraseña: ' + err.message, false);
+    if (btn) { btn.innerText = 'Guardar y Entrar'; btn.disabled = false; }
+  }
+};
+
+function entrarConSesion(session) {
+  if (!session?.user) return;
+  const userId = session.user.id;
+  const yaActivo = sesionActivaId === userId && usuarioActual;
+
+  usuarioActual = obtenerNombreUsuario(session.user.email);
+  sesionActivaId = userId;
+  asegurarCapaLogin().classList.add('hidden');
+  inicializarRealtime();
+  if (!yaActivo) {
+    cargarDashboard();
+  }
+}
+
+function registrarListenerAuth() {
+  if (window._authListenerIniciado) return;
+  window._authListenerIniciado = true;
+
+  supabase.auth.onAuthStateChange((event, session) => {
+    if (event === 'PASSWORD_RECOVERY') {
+      enRecuperacionClave = true;
+      mostrarPantallaNuevaClaveRecovery();
+      return;
+    }
+
+    if (event === 'SIGNED_OUT') {
+      enRecuperacionClave = false;
+      usuarioActual = null;
+      sesionActivaId = null;
+      detenerRealtime();
+      mostrarPantallaLogin();
+      return;
+    }
+
+    if (event === 'SIGNED_IN' && session && !enRecuperacionClave) {
+      // Diferir fuera del callback para evitar bloqueos internos de supabase-js v2
+      setTimeout(() => {
+        if (!enRecuperacionClave) entrarConSesion(session);
+      }, 0);
+    }
+  });
+}
+
+async function verificarAutenticacion() {
+  registrarListenerAuth();
+  const layer = asegurarCapaLogin();
+
+  if (esUrlRecuperacion()) {
+    enRecuperacionClave = true;
   }
 
   layer.innerHTML = `
@@ -151,63 +327,24 @@ async function verificarAutenticacion() {
 
   const { data: { session }, error } = await supabase.auth.getSession();
 
+  if (enRecuperacionClave) {
+    if (!error && session) {
+      mostrarPantallaNuevaClaveRecovery();
+    } else {
+      enRecuperacionClave = false;
+      toast('El enlace de recuperación expiró o no es válido', false);
+      mostrarPantallaLogin();
+    }
+    return;
+  }
+
   if (error || !session) {
     usuarioActual = null;
-    layer.innerHTML = `
-      <div class="bg-slate-900 border border-slate-800/80 rounded-3xl p-8 max-w-md w-full shadow-2xl text-center relative overflow-hidden animate-fade-in">
-        <div class="absolute -top-24 -right-24 w-48 h-48 bg-sky-500/10 rounded-full blur-3xl pointer-events-none"></div>
-        <div class="absolute -bottom-24 -left-24 w-48 h-48 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none"></div>
-
-        <div class="w-16 h-16 bg-gradient-to-tr from-sky-500 to-indigo-600 text-white rounded-2xl flex items-center justify-center mx-auto mb-4 text-2xl shadow-xl shadow-sky-500/20">
-          <i class="fa-solid fa-vault"></i>
-        </div>
-        <h2 class="text-xl font-black text-white tracking-tight mb-1">Acceso al Sistema</h2>
-        <p class="text-xs text-slate-400 mb-6 font-medium">Ingresa tus credenciales para continuar</p>
-        
-        <form id="formLogin" onsubmit="window.ejecutarLogin(event)" class="space-y-4 text-left relative z-10">
-          <div>
-            <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 ml-1">Correo Electrónico</label>
-            <div class="relative">
-              <span class="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-slate-500 text-sm">
-                <i class="fa-solid fa-envelope"></i>
-              </span>
-              <input type="email" id="loginEmail" required placeholder="tu@correo.com" class="w-full bg-slate-950/60 border border-slate-800 rounded-2xl pl-11 pr-4 py-3.5 text-sm font-semibold text-white placeholder-slate-600 outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20 transition-all">
-            </div>
-          </div>
-          <div>
-            <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 ml-1">Contraseña</label>
-            <div class="relative">
-              <span class="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-slate-500 text-sm">
-                <i class="fa-solid fa-lock"></i>
-              </span>
-              <input type="password" id="loginClave" required placeholder="••••••••" class="w-full bg-slate-950/60 border border-slate-800 rounded-2xl pl-11 pr-4 py-3.5 text-sm font-semibold text-white placeholder-slate-600 outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20 transition-all">
-            </div>
-          </div>
-          <button type="submit" id="btnIngresarApp" class="w-full bg-gradient-to-r from-sky-500 to-indigo-600 active:scale-95 text-white font-bold py-3.5 rounded-2xl text-sm shadow-lg shadow-sky-500/25 transition-all mt-2">
-            Iniciar Sesión
-          </button>
-          <div class="text-center pt-2">
-            <button type="button" onclick="window.recuperarContrasena()" class="text-xs text-sky-400 font-semibold hover:text-sky-300 transition-colors">
-              ¿Olvidaste tu contraseña?
-            </button>
-          </div>
-        </form>
-      </div>`;
-    layer.classList.remove('hidden');
+    sesionActivaId = null;
+    detenerRealtime();
+    mostrarPantallaLogin();
   } else {
-    const emailSesion = session.user.email.toLowerCase();
-    if (emailSesion.includes('jhonathan') || emailSesion.includes('pernia')) {
-        usuarioActual = 'Jhonathan';
-    } else if (emailSesion.includes('sindy')) {
-        usuarioActual = 'Sindy';
-    } else {
-        const parts = session.user.email.split('@')[0];
-        usuarioActual = parts.charAt(0).toUpperCase() + parts.slice(1);
-    }
-    
-    layer.classList.add('hidden');
-    inicializarRealtime();
-    cargarDashboard();
+    entrarConSesion(session);
   }
 }
 
@@ -223,26 +360,19 @@ window.ejecutarLogin = async function(e) {
   btn.disabled = true;
 
   try {
-    const { error } = await supabase.auth.signInWithPassword({
+    const { data, error } = await supabase.auth.signInWithPassword({
       email: email,
       password: cla
     });
 
     if (error) throw error;
 
-    const emailLower = email.toLowerCase();
-    if (emailLower.includes('jhonathan') || emailLower.includes('pernia')) {
-        usuarioActual = 'Jhonathan';
-    } else if (emailLower.includes('sindy')) {
-        usuarioActual = 'Sindy';
-    } else {
-        const parts = email.split('@')[0];
-        usuarioActual = parts.charAt(0).toUpperCase() + parts.slice(1);
+    enRecuperacionClave = false;
+    const nombre = obtenerNombreUsuario(data?.user?.email || email);
+    toast(`¡Bienvenido, ${nombre}!`, true);
+    if (data?.session) {
+      entrarConSesion(data.session);
     }
-
-    toast(`¡Bienvenido, ${usuarioActual}!`, true);
-    inicializarRealtime();
-    verificarAutenticacion();
   } catch (err) {
     toast('Credenciales incorrectas o error de acceso', false);
     btn.innerText = 'Iniciar Sesión';
@@ -250,16 +380,28 @@ window.ejecutarLogin = async function(e) {
   }
 }
 
-/* SUPABASE REALTIME */
+/* SUPABASE REALTIME (con debounce y limpieza al cerrar sesión) */
 function inicializarRealtime() {
-  if (window._realtimeIniciado) return;
-  window._realtimeIniciado = true;
+  if (canalRealtime) return;
 
-  supabase.channel('public-db-changes')
+  canalRealtime = supabase.channel('public-db-changes')
     .on('postgres_changes', { event: '*', schema: 'public' }, () => {
-      cargarDashboard(true);
+      if (!usuarioActual) return;
+      clearTimeout(timerRealtime);
+      timerRealtime = setTimeout(() => {
+        if (usuarioActual) cargarDashboard(true);
+      }, 500);
     })
     .subscribe();
+}
+
+function detenerRealtime() {
+  clearTimeout(timerRealtime);
+  timerRealtime = null;
+  if (canalRealtime) {
+    supabase.removeChannel(canalRealtime);
+    canalRealtime = null;
+  }
 }
 
 window.recuperarContrasena = function() {
@@ -752,10 +894,10 @@ function renderHeaderUsuario() {
   headerDash.innerHTML = `
     <div class="flex items-center gap-3">
       <div class="w-10 h-10 rounded-2xl bg-sky-500 text-white flex items-center justify-center font-bold text-base shadow-md shadow-sky-500/20">
-        ${usuarioActual.charAt(0).toUpperCase()}
+        ${esc(usuarioActual.charAt(0).toUpperCase())}
       </div>
       <div>
-        <h3 class="text-sm font-bold text-slate-800">Hola, ${usuarioActual}</h3>
+        <h3 class="text-sm font-bold text-slate-800">Hola, ${esc(usuarioActual)}</h3>
         <p class="text-[10px] text-slate-400">Sesión segura (Supabase Auth)</p>
       </div>
     </div>
