@@ -2278,6 +2278,16 @@ function renderConfiguracion() {
     html += `</div></div>`;
   }
   html += '</div>';
+
+  const ingresos = cacheDatos.configuracion.filter(c => String(c.tipo || '').toLowerCase() === 'ingreso');
+  if (ingresos.length) {
+    html += `<h3 class="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2 mt-4">Categorías de ingreso</h3>
+    <div class="bg-white rounded-2xl border border-slate-200/80 p-3 shadow-sm">${ingresos.map(c => `
+      <div class="flex justify-between items-center text-[11px] border-b border-slate-50 py-1">
+        <span class="text-slate-700 font-bold">${esc(c.categoria)}</span>
+        <button onclick="window.abrirModalEdicionCategoria(${Number(c.id)})" class="text-sky-500 p-1" title="Editar Categoría" aria-label="Editar Categoría"><i class="fa-solid fa-pen"></i></button>
+      </div>`).join('')}</div>`;
+  }
   cont.innerHTML = html;
 
   const viewConfig = document.getElementById('viewConfig');
@@ -2513,46 +2523,51 @@ window.guardarEdicionCategoria = async function() {
         const btn = document.querySelector('#modalEditCat button.bg-sky-500');
         if(btn) { btn.innerText = 'Guardando...'; btn.disabled = true; }
 
-        const { error: errConf } = await supabase.from('configuracion').update({
-            categoria: nuevoNombre,
-            grupo: String(tipo).toLowerCase() === 'gasto' ? nuevoGrupo : null,
-            presupuesto: nuevoTope
-        }).eq('id', id);
-        if (errConf) throw errConf;
-        
-        if (nuevoNombre !== viejoNombre) {
-            const tabla = String(tipo).toLowerCase() === 'gasto' ? 'gastos' : 'ingresos';
-            const { error: errHis } = await supabase.from(tabla).update({ categoria: nuevoNombre }).eq('categoria', viejoNombre);
-            if (errHis) throw errHis;
-        }
+        // Categoría y movimientos cambian juntos, o no cambia nada
+        const { error } = await supabase.rpc('renombrar_categoria', {
+            p_id: Number(id), p_nombre: nuevoNombre, p_grupo: nuevoGrupo || null, p_tope: nuevoTope
+        });
+        if (error) throw error;
         
         toast('Categoría y registros actualizados', true);
         document.getElementById('modalEditCat').classList.add('hidden');
         cargarDashboard();
     } catch(e) {
-        toast('Error: ' + e.message, false);
+        toast(mensajeCategoria(e), false);
         const btn = document.querySelector('#modalEditCat button.bg-sky-500');
         if(btn) { btn.innerText = 'Guardar Cambios'; btn.disabled = false; }
     }
 }
 
+function mensajeCategoria(error) {
+  if (error?.code === '23505') return 'Ya existe una categoría con ese nombre';
+  if (error?.code === 'P0001') return error.message; // avisos de la base de datos
+  return 'No se pudo guardar la categoría';
+}
+
 window.guardarCategoria = async function(e) {
   if(e) e.preventDefault();
   const getE = i => document.getElementById(i);
-  const payload = {
-    tipo: getE('confTipo')?.value || 'Gasto',
-    grupo: getE('confGrupo')?.value || null,
-    categoria: getE('confCategoria')?.value || 'Nueva',
-    presupuesto: parseFloat(getE('confPresupuesto')?.value || 0) || 0
-  };
+  const tipo = getE('confTipo')?.value || 'Gasto';
+  const nombre = (getE('confCategoria')?.value || '').trim();
+  const tope = parseFloat(getE('confPresupuesto')?.value || 0) || 0;
+  if (!nombre) { toast('Escribe el nombre de la categoría', false); return; }
+  if (tope < 0) { toast('El tope no puede ser negativo', false); return; }
 
-  const { error } = await supabase.from('configuracion').insert([payload]);
-  if(error) toast('Error al crear categoría', false);
-  else {
-    getE('formCategoria')?.reset();
-    toast('Categoría creada exitosamente', true);
-    cargarDashboard();
-  }
+  const boton = document.querySelector('#formCategoria [type="submit"]');
+  if (boton?.disabled) return;
+  if (boton) boton.disabled = true;
+  const { error } = await supabase.from('configuracion').insert([{
+    tipo,
+    grupo: tipo === 'Gasto' ? ((getE('confGrupo')?.value || '').trim() || null) : null,
+    categoria: nombre,
+    presupuesto: tipo === 'Gasto' ? tope : 0
+  }]);
+  if (boton) boton.disabled = false;
+  if (error) { toast(mensajeCategoria(error), false); return; }
+  getE('formCategoria')?.reset();
+  toast('Categoría creada exitosamente', true);
+  cargarDashboard();
 }
 
 window.togglePorTipo = function() {
