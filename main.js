@@ -2114,8 +2114,9 @@ window.enviarIngreso = async function(e) {
 window.eliminarMov = async function(id, tipo) {
   if (!await confirmar('Eliminar registro', 'Se borrará de forma permanente.', 'Eliminar', true)) return;
   const tabla = tipo === 'Gasto' ? 'gastos' : 'ingresos';
-  const { error } = await supabase.from(tabla).delete().eq('id', id);
+  const { data, error } = await supabase.from(tabla).delete().eq('id', id).select();
   if (error) toast('Error al eliminar: ' + error.message, false);
+  else if (!data?.length) { toast('El registro ya no existe', false); cargarDashboard(); cerrarModalEdicion(); }
   else { toast('Eliminado correctamente', true); cargarDashboard(); cerrarModalEdicion(); }
 }
 
@@ -2194,6 +2195,9 @@ window.cerrarModalEdicion = function() {
 
 window.enviarEdicionMovimiento = async function(e) {
   if(e) e.preventDefault();
+  const boton = document.querySelector('#formEdicionMov [type="submit"]');
+  if (boton?.disabled) return; // evita guardar dos veces
+  if (boton) boton.disabled = true;
   try {
       const getE = i => document.getElementById(i);
       const id = getE('editMovId')?.value;
@@ -2221,14 +2225,24 @@ window.enviarEdicionMovimiento = async function(e) {
         payload.tarjeta_id = (metodo !== 'Efectivo/Débito' && tarjetaId) ? Number(tarjetaId) : null;
       }
 
-      const { error } = await supabase.from(tabla).update(payload).eq('id', id);
+      if (!(payload.monto > 0)) throw new Error('El monto debe ser mayor que cero');
+      if (!payload.fecha) throw new Error('Elige una fecha');
+      if (!payload.categoria) throw new Error('Elige una categoría');
+      if (payload.metodo_pago && payload.metodo_pago !== 'Efectivo/Débito' && !payload.tarjeta_id) {
+        throw new Error('Elige la tarjeta');
+      }
+
+      const { data, error } = await supabase.from(tabla).update(payload).eq('id', id).select();
       if (error) throw error;
+      if (!data?.length) throw new Error('El registro ya no existe o no tienes permiso');
       
       toast('Actualizado correctamente', true);
       cerrarModalEdicion();
       cargarDashboard();
   } catch (err) {
       toast('Error al actualizar: ' + err.message, false);
+  } finally {
+      if (boton) boton.disabled = false;
   }
 }
 
