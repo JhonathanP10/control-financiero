@@ -838,6 +838,7 @@ window.cargarDashboard = async function(silencioso = false) {
       safeQuerySupabase(() => fetchTodo('ingresos')),
       safeQuerySupabase(() => supabase.from('configuracion').select('*').limit(5000)),
       safeQuerySupabase(() => supabase.from('metas').select('*').order('id', { ascending: true })),
+      safeQuerySupabase(() => supabase.from('metas_aportes').select('*').order('id', { ascending: false }).limit(1000)),
       safeQuerySupabase(() => supabase.from('tarjetas_credito').select('*').order('id', { ascending: true })),
       safeQuerySupabase(() => supabase.from('bcp_credito').select('*')),
       safeQuerySupabase(() => supabase.from('bbva_credito').select('*'))
@@ -847,7 +848,8 @@ window.cargarDashboard = async function(silencioso = false) {
     const fallo = resultados.find(r => r.error);
     if (fallo) throw fallo.error;
 
-    const [resG, resI, resC, resM, resT, resBcp, resBbva] = resultados;
+    const [resG, resI, resC, resM, resAportes, resT, resBcp, resBbva] = resultados;
+    cacheDatos.aportes = resAportes.data;
     cacheDatos.gastos = resG.data.map(normalizar);
     cacheDatos.ingresos = resI.data.map(normalizar);
     cacheDatos.configuracion = resC.data.map(normalizar);
@@ -2652,6 +2654,13 @@ window.renderMetasAhorro = function() {
             const hoverColor = porc >= 100 ? 'group-hover:text-emerald-300' : 'group-hover:text-sky-300';
             const textColor = porc >= 100 ? 'text-emerald-400' : 'text-sky-400';
 
+            const mensual = Number(m.aporte_mensual) || 0;
+            const historial = (cacheDatos.aportes || []).filter(a => a.meta_id === m.id);
+            const mesActual = iso(new Date()).substring(0, 7);
+            const esteMes = historial.filter(a => String(a.fecha).startsWith(mesActual))
+              .reduce((t, a) => t + (Number(a.monto) || 0), 0);
+            const lineas = historial.slice(0, 3).map(a => `<p class="flex justify-between text-[10px] text-slate-400"><span>${String(a.fecha).split('-').reverse().join('/')} · ${esc(a.responsable)}</span><span>+${S(a.monto)}</span></p>`).join('');
+
             html += `
                 <div onclick="window.abrirModalEdicionMeta(${m.id})" class="bg-slate-800/60 p-4 rounded-2xl border border-slate-700/50 hover:bg-slate-800 transition-colors cursor-pointer group shadow-sm">
                     <div class="flex justify-between items-end mb-2">
@@ -2664,6 +2673,9 @@ window.renderMetasAhorro = function() {
                         </div>
                     </div>
                     <div class="w-full bg-slate-950 rounded-full h-2 mb-2"><div class="${color} h-2 rounded-full transition-all" style="width: ${porc}%"></div></div>
+                    ${mensual > 0 ? `<p class="text-[10px] font-bold mb-2 ${esteMes >= mensual ? 'text-emerald-400' : 'text-slate-300'}">Este mes: ${S(esteMes)} de ${S(mensual)}${esteMes >= mensual ? ' ✓' : ''}</p>` : ''}
+                    <button type="button" onclick="event.stopPropagation(); window.sumarAporte(${m.id})" class="w-full mb-2 py-2 rounded-xl bg-emerald-600 text-white text-[11px] font-bold">Sumar aporte</button>
+                    ${lineas}
                     <p class="text-[10px] ${textColor} font-bold text-right ${hoverColor} transition-colors">Gestionar Meta <i class="fa-solid fa-arrow-right ml-1"></i></p>
                 </div>
             `;
@@ -2672,6 +2684,19 @@ window.renderMetasAhorro = function() {
 
     html += `</div></div></div>`;
     contenedor.innerHTML = html;
+};
+
+window.sumarAporte = async function(id) {
+    const meta = cacheDatos.metas.find(m => m.id === id);
+    if (!meta) return;
+    const monto = await confirmar(`Aporte a ${meta.nombre}`, 'Se sumará al ahorro de la meta. No descuenta tu saldo.', 'Sumar', false, Number(meta.aporte_mensual) || '');
+    if (monto === null) return;
+    if (!(monto > 0)) { toast('Ingresa un monto válido', false); return; }
+    const { error } = await supabase.rpc('aportar_meta', {
+        p_meta: id, p_monto: monto, p_fecha: iso(new Date()), p_responsable: usuarioActual
+    });
+    toast(error ? 'No se pudo guardar el aporte' : 'Aporte registrado', !error);
+    cargarDashboard();
 };
 
 window.abrirModalNuevaMeta = function() {
@@ -2701,6 +2726,10 @@ window.abrirModalNuevaMeta = function() {
                 <input type="number" id="nuevaMetaObjetivo" required step="0.01" min="1" placeholder="0.00" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs font-bold text-slate-800 outline-none focus:border-sky-500">
             </div>
             
+            <div>
+                <label class="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Aporte mensual (opcional)</label>
+                <input type="number" id="nuevaMetaAporte" step="0.01" min="0"  placeholder="0.00" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs font-bold text-slate-800 outline-none focus:border-sky-500">
+            </div>
             <div class="flex gap-2 mt-5">
                 <button type="button" onclick="document.getElementById('modalNuevaMeta').classList.add('hidden')" class="flex-1 bg-slate-100 active:scale-95 text-slate-600 font-bold py-3 rounded-xl text-xs transition-all">Cancelar</button>
                 <button type="submit" class="flex-1 bg-sky-500 active:scale-95 text-white font-bold py-3 rounded-xl text-xs shadow-lg shadow-sky-500/30 transition-all">Crear Meta</button>
@@ -2725,6 +2754,7 @@ window.guardarNuevaMeta = async function(e) {
         const payload = {
             nombre: nombre,
             monto_objetivo: objetivo,
+            aporte_mensual: Math.max(0, parseFloat(document.getElementById('nuevaMetaAporte').value) || 0),
             monto_actual: 0
         };
 
@@ -2777,6 +2807,10 @@ window.abrirModalEdicionMeta = function(id) {
                 </div>
             </div>
             
+            <div>
+                <label class="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Aporte mensual (opcional)</label>
+                <input type="number" id="editMetaAporte" step="0.01" min="0" value="${meta.aporte_mensual || 0}" placeholder="0.00" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs font-bold text-slate-800 outline-none focus:border-sky-500">
+            </div>
             <div class="flex flex-col gap-2 mt-5">
                 <div class="flex gap-2">
                     <button type="button" onclick="document.getElementById('modalEdicionMeta').classList.add('hidden')" class="flex-1 bg-slate-100 active:scale-95 text-slate-600 font-bold py-3 rounded-xl text-xs transition-all">Cancelar</button>
@@ -2807,6 +2841,7 @@ window.guardarEdicionMeta = async function(e, id) {
         const payload = {
             nombre: nombre,
             monto_objetivo: objetivo,
+            aporte_mensual: Math.max(0, parseFloat(document.getElementById('editMetaAporte').value) || 0),
             monto_actual: actual
         };
 
