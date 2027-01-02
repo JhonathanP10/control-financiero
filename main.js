@@ -1111,11 +1111,15 @@ function procesarYRenderizarDashboard() {
 
     let saldoHist = totalIngresos - totalGastosEfectivo;
     let saldoMiUsuario = 0;
+    const enMetas = cacheDatos.metas.reduce((t, m) => t + (Number(m.monto_actual) || 0), 0);
+    const apartado = persona => (cacheDatos.aportes || []).filter(a => a.responsable === persona)
+      .reduce((t, a) => t + (Number(a.monto) || 0), 0);
     if (usuarioActual && statsResp[usuarioActual]) {
-        saldoMiUsuario = statsResp[usuarioActual].in - statsResp[usuarioActual].out;
+        saldoMiUsuario = statsResp[usuarioActual].in - statsResp[usuarioActual].out - apartado(usuarioActual);
     }
 
-    if(document.getElementById('saldoDisponible')) document.getElementById('saldoDisponible').innerText = S(saldoHist);
+    if(document.getElementById('saldoDisponible')) document.getElementById('saldoDisponible').innerText = S(saldoHist - enMetas);
+    if(document.getElementById('notaMetas')) document.getElementById('notaMetas').textContent = enMetas > 0 ? `Ya descontado: ${S(enMetas)} en metas` : '';
     if(document.getElementById('sbSaldo')) document.getElementById('sbSaldo').innerText = S(saldoMiUsuario);
     
     if(document.getElementById('sbSaldoMovil')) {
@@ -1127,8 +1131,8 @@ function procesarYRenderizarDashboard() {
     if(document.getElementById('sbIngresos')) document.getElementById('sbIngresos').innerText = (statsResp[usuarioActual]?.in || 0).toLocaleString('es-PE', { minimumFractionDigits: 2 });
     if(document.getElementById('sbGastos')) document.getElementById('sbGastos').innerText = (statsResp[usuarioActual]?.out || 0).toLocaleString('es-PE', { minimumFractionDigits: 2 });
 
-    if(document.getElementById('jhoSaldo')) document.getElementById('jhoSaldo').innerText = S(statsResp['Jhonathan'].in - statsResp['Jhonathan'].out);
-    if(document.getElementById('sinSaldo')) document.getElementById('sinSaldo').innerText = S(statsResp['Sindy'].in - statsResp['Sindy'].out);
+    if(document.getElementById('jhoSaldo')) document.getElementById('jhoSaldo').innerText = S(statsResp['Jhonathan'].in - statsResp['Jhonathan'].out - apartado('Jhonathan'));
+    if(document.getElementById('sinSaldo')) document.getElementById('sinSaldo').innerText = S(statsResp['Sindy'].in - statsResp['Sindy'].out - apartado('Sindy'));
 
     const fDesdeStr = filtro.desde;
     const fHastaStr = filtro.hasta;
@@ -2633,7 +2637,7 @@ window.renderMetasAhorro = function() {
                     <h2 class="text-lg font-black text-white flex items-center gap-2">
                         <i class="fa-solid fa-bullseye text-sky-400"></i> Metas de Ahorro
                     </h2>
-                    <p class="text-[10px] text-slate-400 mt-0.5">Dinero reservado global: <b class="text-white">${S(totalAhorrado)}</b></p>
+                    <p class="text-[10px] text-slate-400 mt-0.5">Apartado de tu saldo: <b class="text-white">${S(totalAhorrado)}</b></p>
                 </div>
                 <button onclick="window.abrirModalNuevaMeta()" class="bg-sky-500 hover:bg-sky-400 active:scale-95 text-white w-9 h-9 rounded-xl flex items-center justify-center shadow-lg shadow-sky-500/30 transition-all flex-shrink-0">
                     <i class="fa-solid fa-plus"></i>
@@ -2657,9 +2661,9 @@ window.renderMetasAhorro = function() {
             const mensual = Number(m.aporte_mensual) || 0;
             const historial = (cacheDatos.aportes || []).filter(a => a.meta_id === m.id);
             const mesActual = iso(new Date()).substring(0, 7);
-            const esteMes = historial.filter(a => String(a.fecha).startsWith(mesActual))
+            const esteMes = historial.filter(a => a.monto > 0 && String(a.fecha).startsWith(mesActual))
               .reduce((t, a) => t + (Number(a.monto) || 0), 0);
-            const lineas = historial.slice(0, 3).map(a => `<p class="flex justify-between text-[10px] text-slate-400"><span>${String(a.fecha).split('-').reverse().join('/')} · ${esc(a.responsable)}</span><span>+${S(a.monto)}</span></p>`).join('');
+            const lineas = historial.slice(0, 3).map(a => `<p class="flex justify-between text-[10px] text-slate-400"><span>${String(a.fecha).split('-').reverse().join('/')} · ${esc(a.responsable)}</span><span>${a.monto > 0 ? '+' : '−'}${S(Math.abs(a.monto))}</span></p>`).join('');
 
             html += `
                 <div onclick="window.abrirModalEdicionMeta(${m.id})" class="bg-slate-800/60 p-4 rounded-2xl border border-slate-700/50 hover:bg-slate-800 transition-colors cursor-pointer group shadow-sm">
@@ -2689,7 +2693,7 @@ window.renderMetasAhorro = function() {
 window.sumarAporte = async function(id) {
     const meta = cacheDatos.metas.find(m => m.id === id);
     if (!meta) return;
-    const monto = await confirmar(`Aporte a ${meta.nombre}`, 'Se sumará al ahorro de la meta. No descuenta tu saldo.', 'Sumar', false, Number(meta.aporte_mensual) || '');
+    const monto = await confirmar(`Aporte a ${meta.nombre}`, 'Se apartará de tu saldo disponible. No cuenta como gasto.', 'Sumar', false, Number(meta.aporte_mensual) || '');
     if (monto === null) return;
     if (!(monto > 0)) { toast('Ingresa un monto válido', false); return; }
     const { error } = await supabase.rpc('aportar_meta', {
@@ -2841,12 +2845,19 @@ window.guardarEdicionMeta = async function(e, id) {
         const payload = {
             nombre: nombre,
             monto_objetivo: objetivo,
-            aporte_mensual: Math.max(0, parseFloat(document.getElementById('editMetaAporte').value) || 0),
-            monto_actual: actual
+            aporte_mensual: Math.max(0, parseFloat(document.getElementById('editMetaAporte').value) || 0)
         };
 
         const { error } = await supabase.from('metas').update(payload).eq('id', id);
         if (error) throw error;
+        const anterior = Number(cacheDatos.metas.find(m => m.id === id)?.monto_actual) || 0;
+        const diferencia = Math.round((actual - anterior) * 100) / 100;
+        if (diferencia !== 0) {
+            const ajuste = await supabase.rpc('aportar_meta', {
+                p_meta: id, p_monto: diferencia, p_fecha: iso(new Date()), p_responsable: usuarioActual
+            });
+            if (ajuste.error) throw ajuste.error;
+        }
         
         toast('Meta actualizada', true);
         document.getElementById('modalEdicionMeta').classList.add('hidden');
